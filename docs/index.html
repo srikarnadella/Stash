@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stash — clipboard history and 47 tools for your Mac</title>
+<meta name="description" content="Stash is a free Mac app that keeps everything you copy and 47 everyday tools in a shelf that drops from the top of your screen. Nothing leaves your Mac.">
+<meta property="og:title" content="Stash — clipboard history and 47 tools for your Mac">
+<meta property="og:description" content="Everything you copy and 47 everyday tools, one keystroke away. Free, local, open source.">
+<meta property="og:image" content="screenshots/shelf-clipboard.png">
+<link rel="icon" href="screenshots/icon.png">
+<style>
+:root {
+  --bg: #0b0b0c;
+  --surface: #1c1c1e;
+  --surface-2: #2a2a2d;
+  --stage: #f5f5f7;
+  --ink: #f5f5f7;
+  --muted: #a1a1a6;
+  --ink-dark: #1d1d1f;
+  --muted-dark: #5f5f64;
+  --accent: #2ee6a6;
+  --accent-ink: #06231a;
+  --video: #9461fa; --audio: #f55485; --images: #29b8ad; --docs: #3d85fa; --files: #fa9933; --mac: #738c9e; --developer: #616bf2;
+
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --step-small: 0.875rem;
+  --step-body: clamp(1.0625rem, 1rem + 0.25vw, 1.1875rem);
+  --step-lead: clamp(1.25rem, 1.1rem + 0.7vw, 1.625rem);
+  --step-head: clamp(2rem, 1.3rem + 3.2vw, 4rem);
+  --step-display: clamp(3rem, 1.6rem + 5.6vw, 7rem);
+
+  --margin: clamp(20px, 2.2vw, 32px);
+  --max: 1360px;
+  --gap-section: clamp(120px, 14vw, 220px);
+  --ease: cubic-bezier(.2, .7, .2, 1);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 100%; -webkit-font-smoothing: antialiased; scroll-behavior: smooth; }
+body { font-size: var(--step-body); line-height: 1.5; overflow-x: clip; }
+img { display: block; max-width: 100%; height: auto; }
+a { color: inherit; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+::selection { background: var(--accent); color: var(--accent-ink); }
+.wrap { width: min(var(--max), 100% - 2 * var(--margin)); margin-inline: auto; }
+h1, h2, h3 { font-weight: 600; letter-spacing: -0.03em; line-height: 1.02; text-wrap: balance; }
+h2 { font-size: var(--step-head); }
+h3 { font-size: var(--step-lead); letter-spacing: -0.02em; line-height: 1.15; }
+.lead { font-size: var(--step-lead); line-height: 1.35; letter-spacing: -0.01em; }
+.muted { color: var(--muted); }
+.small { font-size: var(--step-small); }
+kbd { font: inherit; font-weight: 600; white-space: nowrap; }
+section { scroll-margin-top: 72px; }
+
+/* Buttons: one shape, fully round. */
+.btn { display: inline-flex; align-items: center; gap: .5em; padding: .8em 1.4em; border-radius: 999px; font-size: var(--step-body); font-weight: 600; text-decoration: none; transition: transform .2s var(--ease), background-color .2s; }
+.btn:active { transform: scale(.97); }
+.btn--primary { background: var(--accent); color: var(--accent-ink); }
+.btn--primary:hover { background: #5bf0bc; }
+.btn--plain { background: var(--surface); color: var(--ink); }
+.btn--plain:hover { background: var(--surface-2); }
+.btn--small { padding: .5em 1.05em; font-size: var(--step-small); }
+.link { color: var(--accent); text-decoration: none; font-weight: 500; }
+.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Navigation: a plain bar. */
+.nav { position: sticky; top: 0; z-index: 50; background: var(--bg); }
+.nav .wrap { display: flex; align-items: center; gap: 28px; height: 60px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: var(--step-body); letter-spacing: -0.02em; text-decoration: none; margin-right: auto; }
+.brand img { width: 28px; height: 28px; }
+.nav__links { display: flex; gap: 28px; list-style: none; font-size: var(--step-small); }
+.nav__links a { text-decoration: none; color: var(--muted); transition: color .2s; }
+.nav__links a:hover { color: var(--ink); }
+@media (max-width: 760px) { .nav__links { display: none; } }
+
+/* Hero */
+.hero { padding-top: clamp(40px, 7vw, 104px); }
+.hero__top { display: grid; grid-template-columns: 7fr 5fr; gap: 32px 48px; align-items: end; }
+.hero h1 { font-size: var(--step-display); letter-spacing: -0.045em; line-height: .95; }
+.hero__intro { max-width: 34ch; }
+.hero__intro p { margin-top: 0; }
+.hero__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; margin-top: 28px; }
+.hero__meta { margin-top: 14px; color: var(--muted); font-size: var(--step-small); }
+@media (max-width: 900px) { .hero__top { grid-template-columns: 1fr; } }
+
+/* The screen the shelf drops from */
+.screen { position: relative; margin-top: clamp(40px, 5vw, 72px); background: var(--surface); border-radius: 28px; padding: 0 clamp(12px, 2.5vw, 40px) clamp(28px, 4vw, 56px); overflow: hidden; }
+.screen__notch { width: 200px; height: 34px; margin: 0 auto; background: #000; border-radius: 0 0 18px 18px; position: relative; z-index: 2; }
+.screen__hint { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; margin-top: 22px; color: var(--muted); font-size: var(--step-small); }
+.screen__hint strong { color: var(--ink); font-weight: 600; }
+
+/* ---------- Product fragments (data-ui): the app's own conventions apply inside ---------- */
+[data-ui] { font-family: var(--font); color: #f5f5f7; letter-spacing: 0; }
+.shelf { position: relative; z-index: 1; margin-top: -6px; background: #000; border-radius: 0 0 30px 30px; padding: 22px 18px 20px; max-width: 980px; margin-inline: auto; transform-origin: top center; transition: transform .55s var(--ease), opacity .4s; }
+.shelf.is-up { transform: translateY(-104%); opacity: 0; }
+.shelf__search { display: flex; align-items: center; gap: 10px; padding: 0 8px; }
+.shelf__search svg { flex: none; }
+.shelf__search input { flex: 1; min-width: 0; background: none; border: 0; color: #f5f5f7; font: inherit; font-size: 17px; outline: none; }
+.shelf__search input::placeholder { color: #8e8e93; }
+.shelf__keys { color: #8e8e93; font-size: 13px; white-space: nowrap; }
+@media (max-width: 700px) { .shelf__keys { display: none; } }
+.shelf__tabs { display: flex; gap: 8px; margin: 16px 0 14px; overflow-x: auto; scrollbar-width: none; }
+.tab { display: inline-flex; align-items: center; gap: 7px; flex: none; padding: 7px 14px; border-radius: 999px; background: #1c1c1e; font-size: 14px; font-weight: 600; color: #f5f5f7; transition: background-color .15s; }
+.tab:hover { background: #2c2c2e; }
+.tab[aria-selected="true"] { background: #f5f5f7; color: #000; }
+.tab span { color: #8e8e93; font-weight: 500; }
+.shelf__row { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x proximity; padding: 3px; scrollbar-width: none; }
+.clip { position: relative; flex: none; width: 168px; height: 122px; padding: 11px 12px 9px; border-radius: 14px; background: #1c1c1e; text-align: left; display: flex; flex-direction: column; scroll-snap-align: start; transition: transform .2s var(--ease); }
+.clip:hover { transform: translateY(-2px); }
+.clip:focus-visible { outline: 3px solid #3b82f6; outline-offset: -3px; }
+.clip__body { flex: 1; overflow: hidden; font-size: 13.5px; line-height: 1.3; word-break: break-word; }
+.clip__title { font-weight: 700; font-size: 14px; margin-bottom: 2px; }
+.clip__link { color: #a1a1a6; }
+.clip__code { color: #d1d1d6; font-size: 12.5px; }
+.clip__foot { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; color: #a1a1a6; }
+.clip__app { width: 16px; height: 16px; border-radius: 4px; flex: none; }
+.clip__badge { margin-left: auto; padding: 1px 7px; border-radius: 999px; background: #2c2c2e; color: #f5f5f7; font-weight: 600; font-size: 12px; }
+.clip--color .clip__foot, .clip--color .clip__body { color: inherit; }
+.clip--color .clip__badge { background: rgba(0,0,0,.25); }
+.clip.is-copied::after { content: "Copied"; position: absolute; inset: 0; display: grid; place-items: center; border-radius: 14px; background: rgba(0,0,0,.78); color: #fff; font-weight: 600; font-size: 14px; animation: fade .2s var(--ease); }
+.clip.is-new { animation: clipIn .5s var(--ease); }
+@keyframes clipIn { from { opacity: 0; transform: translateX(-24px) scale(.96); } }
+.tile { flex: none; width: 168px; height: 122px; padding: 12px; border-radius: 14px; display: flex; flex-direction: column; justify-content: space-between; text-align: left; color: #fff; transition: transform .2s var(--ease); }
+.tile:hover { transform: translateY(-2px); }
+.tile b { font-size: 15px; display: block; }
+.tile small { font-size: 12.5px; opacity: .85; display: flex; justify-content: space-between; }
+.empty { color: #8e8e93; font-size: 14px; padding: 40px 8px; }
+
+/* Showcase: a dark row of real screenshots */
+.showcase { margin-top: var(--gap-section); background: #000; padding: clamp(64px, 7vw, 104px) 0 clamp(40px, 5vw, 72px); }
+.showcase__head { display: grid; grid-template-columns: 7fr 5fr; gap: 24px 48px; align-items: end; }
+.showcase__caption { min-height: 6.5em; }
+.showcase__caption h3 { margin-bottom: 8px; }
+.reel { display: flex; align-items: center; gap: 4vw; overflow-x: auto; scroll-snap-type: x mandatory; padding: 40px max(var(--margin), calc((100vw - 1000px) / 2)); scrollbar-width: none; }
+.reel figure { flex: none; display: grid; gap: 16px; width: min(1000px, 88vw); scroll-snap-align: center; opacity: .3; transform: scale(.94); transition: opacity .5s var(--ease), transform .5s var(--ease); }
+.reel figure.is-on { opacity: 1; transform: none; }
+.reel img { width: 100%; border-radius: 16px; }
+.reel__controls { display: flex; gap: 10px; }
+.round { width: 44px; height: 44px; border-radius: 999px; background: var(--surface); display: grid; place-items: center; transition: background-color .2s, transform .2s; }
+.round:hover { background: var(--surface-2); }
+.round:active { transform: scale(.94); }
+@media (max-width: 900px) { .showcase__head { grid-template-columns: 1fr; } }
+
+/* Clipboard: pinned output, live controls */
+.clipboard { margin-top: var(--gap-section); }
+.split { display: grid; grid-template-columns: 6fr 6fr; gap: clamp(32px, 5vw, 80px); align-items: start; }
+.split__stage { position: sticky; top: 84px; height: calc(100svh - 108px); max-height: 640px; background: var(--stage); border-radius: 28px; display: grid; place-items: center; padding: 24px; overflow: hidden; }
+.split__steps > header { padding-top: 24px; }
+.split__steps > header p { margin-top: 16px; max-width: 40ch; }
+.step { min-height: 52vh; padding-top: 18vh; max-width: 44ch; }
+.step:last-child { min-height: 70vh; }
+.step p { margin-top: 12px; }
+.control { margin-top: 22px; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--surface); border-radius: 999px; }
+.seg button { padding: 9px 15px; border-radius: 999px; font-size: var(--step-small); font-weight: 500; color: var(--muted); transition: background-color .15s, color .15s; }
+.seg button:hover { color: var(--ink); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--ink-dark); }
+.field { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 380px; padding: 12px 16px; border-radius: 999px; background: var(--surface); }
+.field input { flex: 1; min-width: 0; background: none; border: 0; color: var(--ink); font: inherit; font-size: var(--step-body); outline: none; }
+.field:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.mini { width: min(460px, 100%); background: #000; border-radius: 24px; padding: 18px; transform: scale(1.12); }
+.mini__bar { display: flex; align-items: center; gap: 8px; padding: 2px 6px 12px; color: #8e8e93; font-size: 14px; }
+.mini__bar span { color: #f5f5f7; }
+.mini__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 262px; align-content: start; }
+.mini .clip { width: auto; }
+.mini__toast { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: #1c1c1e; font-size: 13.5px; color: #f5f5f7; display: flex; gap: 8px; align-items: center; }
+.mini__toast[hidden] { display: none; }
+@media (max-width: 900px) {
+  .split { grid-template-columns: 1fr; gap: 0; }
+  .split__stage { top: 60px; height: 46svh; z-index: 2; border-radius: 20px; }
+  .mini { transform: scale(.82); transform-origin: center; }
+  .step { min-height: 60svh; padding-top: 10vh; }
+}
+
+/* Tools list */
+.tools { margin-top: var(--gap-section); }
+.tools__head { display: grid; grid-template-columns: 7fr 5fr; gap: 24px 48px; align-items: end; margin-bottom: clamp(48px, 6vw, 88px); }
+.tools__cols { columns: 3 340px; column-gap: clamp(32px, 4vw, 64px); }
+.group { break-inside: avoid; margin-bottom: 40px; }
+.group h3 { font-size: var(--step-body); font-weight: 600; letter-spacing: 0; color: var(--muted); margin-bottom: 6px; }
+.group ul { list-style: none; }
+.group li { display: flex; align-items: baseline; gap: 8px; min-height: 36px; padding: 6px 0; }
+.group li::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 99px; background: var(--c); transform: translateY(-1px); }
+.group li b { font-weight: 500; font-size: var(--step-body); white-space: nowrap; }
+.group li span { margin-left: auto; text-align: right; color: var(--muted); font-size: var(--step-small); padding-left: 12px; }
+@media (max-width: 520px) { .group li { flex-wrap: wrap; } .group li span { margin-left: 18px; text-align: left; padding-left: 0; width: 100%; } }
+@media (max-width: 900px) { .tools__head { grid-template-columns: 1fr; } }
+
+/* Privacy: a letter */
+.privacy { margin-top: var(--gap-section); }
+.privacy__inner { display: grid; grid-template-columns: 5fr 7fr; gap: clamp(32px, 6vw, 96px); align-items: start; }
+.privacy__inner h2 { position: sticky; top: 110px; }
+.letter { max-width: 600px; }
+.letter p + p { margin-top: 1.2em; }
+.letter mark { background: var(--accent); color: var(--accent-ink); padding: 0 .2em; border-radius: 4px; }
+.letter .sign { margin-top: 2em; font-size: var(--step-lead); font-weight: 600; letter-spacing: -0.02em; }
+@media (max-width: 900px) { .privacy__inner { grid-template-columns: 1fr; } .privacy__inner h2 { position: static; } }
+
+/* Install: pinned fragment, changing state */
+.install { margin-top: var(--gap-section); }
+.install .split { grid-template-columns: 5fr 7fr; }
+.install__head { display: grid; grid-template-columns: 7fr 5fr; gap: 24px 48px; align-items: end; margin-bottom: 24px; }
+@media (max-width: 900px) { .install__head { grid-template-columns: 1fr; } }
+.install .split__stage { order: 2; background: #0f3d30; }
+@media (max-width: 900px) { .install .split { grid-template-columns: 1fr; } .install .split__stage { order: -1; } .win { zoom: .8; } }
+  .install .step h3 { color: var(--muted); transition: color .3s; }
+.install .step.is-on h3 { color: var(--ink); }
+.state { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; opacity: 0; transform: translateY(16px) scale(.98); transition: opacity .45s var(--ease), transform .45s var(--ease); pointer-events: none; }
+.split__stage[data-state="1"] .state--1, .split__stage[data-state="2"] .state--2, .split__stage[data-state="3"] .state--3 { opacity: 1; transform: none; }
+.win { width: min(540px, 100%); background: #ececec; color: #1d1d1f; border-radius: 12px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,.35), 0 0 0 1px rgba(0,0,0,.12); font-size: 15px; zoom: 1.1; } /* taste-skill-ignore: macOS window inside a data-ui fragment */
+.win__bar { display: flex; align-items: center; gap: 7px; padding: 10px 12px; background: #e3e3e3; border-bottom: 1px solid #d0d0d0; } /* taste-skill-ignore: data-ui */
+.win__bar i { width: 12px; height: 12px; border-radius: 99px; background: #ff5f57; } .win__bar i:nth-child(2) { background: #febc2e; } .win__bar i:nth-child(3) { background: #28c840; }
+.win__bar b { margin: 0 auto; font-weight: 600; color: #4a4a4a; transform: translateX(-24px); }
+.win__body { background: #fff; padding: 36px 28px; }
+.dmg { display: flex; align-items: center; justify-content: space-around; }
+.dmg figure { display: grid; justify-items: center; gap: 8px; font-size: 13px; }
+.dmg img { width: 96px; height: 96px; }
+.folder { width: 96px; height: 78px; margin: 9px 0; border-radius: 8px; background: #5ab0f5; position: relative; }
+.folder::before { content: ""; position: absolute; top: -8px; left: 6px; width: 38px; height: 14px; border-radius: 5px 5px 0 0; background: #4aa1e8; }
+.folder::after { content: "A"; position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 32px; }
+.drag { color: #8e8e93; }
+.drag path { stroke-dasharray: 6 6; animation: dash 1.2s linear infinite; }
+@keyframes dash { to { stroke-dashoffset: -24; } }
+.prefs { display: grid; grid-template-columns: 130px 1fr; }
+.prefs__side { background: #f2f2f2; padding: 14px 10px; border-right: 1px solid #ddd; } /* taste-skill-ignore: data-ui */
+.prefs__side p { padding: 5px 8px; border-radius: 6px; color: #3a3a3c; }
+.prefs__side p.on { background: #0a84ff; color: #fff; }
+.prefs__main { background: #fff; padding: 18px; }
+.prefs__main h4 { font-size: 15px; margin-bottom: 12px; }
+.blocked { background: #f5f5f7; border-radius: 10px; padding: 12px; display: flex; align-items: center; gap: 10px; }
+.blocked p { flex: 1; line-height: 1.35; }
+.blocked button { flex: none; padding: 5px 12px; border-radius: 6px; background: #0a84ff; color: #fff; font-size: 13px; font-weight: 500; animation: pulse 1.6s var(--ease) infinite; }
+@keyframes pulse { 50% { transform: scale(1.06); } }
+.acc { display: flex; align-items: center; gap: 10px; padding: 10px 4px; border-bottom: 1px solid #eee; } /* taste-skill-ignore: data-ui */
+.acc img { width: 26px; height: 26px; }
+.acc span { flex: 1; }
+.switch { width: 38px; height: 22px; border-radius: 99px; background: #d1d1d6; position: relative; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 99px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .3s var(--ease); } /* taste-skill-ignore: data-ui switch knob */
+.switch.on { background: #34c759; } .switch.on::after { transform: translateX(16px); }
+.split__stage[data-state="3"] .switch.later { background: #34c759; }
+.split__stage[data-state="3"] .switch.later::after { transform: translateX(16px); transition-delay: .5s; }
+
+/* FAQ: question index, one answer */
+.faq { margin-top: var(--gap-section); }
+.faq__inner { display: grid; grid-template-columns: 5fr 7fr; gap: clamp(32px, 6vw, 96px); align-items: start; }
+.faq h2 { margin-bottom: 36px; }
+.qs { list-style: none; display: grid; gap: 6px; }
+.q { display: flex; align-items: baseline; gap: 14px; width: 100%; padding: 8px 0; text-align: left; font-size: var(--step-body); color: var(--muted); transition: color .15s; }
+.q::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 99px; background: var(--muted); transform: translateY(-2px); transition: background-color .15s; }
+.q:hover, .q[aria-expanded="true"] { color: var(--ink); }
+.q[aria-expanded="true"]::before { background: var(--accent); }
+.answer { position: sticky; top: 120px; min-height: 12em; }
+.answer p { font-size: var(--step-lead); line-height: 1.3; letter-spacing: -0.015em; max-width: 30ch; animation: fade .25s var(--ease); }
+.answer p + p { margin-top: .8em; }
+@keyframes fade { from { opacity: 0; transform: translateY(6px); } }
+.a-inline { display: none; }
+@media (max-width: 900px) {
+  .faq__inner { grid-template-columns: 1fr; }
+  .answer { display: none; }
+  .a-inline { padding: 4px 0 16px 22px; font-size: var(--step-body); line-height: 1.4; }
+  .q[aria-expanded="true"] + .a-inline { display: block; }
+}
+
+/* Footer of tiles */
+.footer { margin-top: var(--gap-section); padding: 0 10px 10px; }
+.tiles { display: grid; grid-template-columns: repeat(12, 1fr); gap: 8px; }
+.t { background: var(--surface); border-radius: 20px; padding: 24px; min-height: 220px; display: flex; flex-direction: column; justify-content: space-between; }
+.t--statement { grid-column: span 4; } .t--nav { grid-column: span 3; } .t--meta { grid-column: span 2; } .t--gh { grid-column: span 3; }
+.t--statement p:first-child { font-size: var(--step-lead); line-height: 1.25; letter-spacing: -0.02em; font-weight: 600; max-width: 18ch; }
+.t--nav ul { list-style: none; display: grid; gap: 6px; }
+.t--nav a { text-decoration: none; } .t--nav a:hover { color: var(--accent); }
+.t--gh a { font-size: var(--step-body); font-weight: 600; letter-spacing: -0.01em; text-decoration: none; word-break: break-word; }
+.t--gh a:hover { color: var(--accent); }
+.t--word { grid-column: span 8; min-height: 320px; background: var(--ink); color: var(--bg); display: grid; place-items: center; }
+.t--word span { font-size: clamp(5rem, 14vw, 13rem); font-weight: 700; letter-spacing: -0.06em; line-height: 1; }
+.t--cta { grid-column: span 4; min-height: 320px; background: var(--accent); color: var(--accent-ink); text-decoration: none; transition: background-color .2s; }
+.t--cta:hover { background: #5bf0bc; }
+.t--cta b { font-size: var(--step-lead); letter-spacing: -0.02em; line-height: 1.1; }
+.t--cta svg { align-self: flex-end; transition: transform .3s var(--ease); }
+.t--cta:hover svg { transform: translate(4px, 4px); }
+@media (max-width: 900px) {
+  .tiles { grid-template-columns: 1fr 1fr; gap: 6px; }
+  .t { padding: 20px; min-height: 170px; }
+  .t--word { grid-column: 1 / -1; order: -2; min-height: 160px; }
+  .t--cta { grid-column: 1 / -1; order: -1; min-height: 180px; }
+  .t--nav, .t--gh { grid-column: span 1; } .t--meta, .t--statement { grid-column: span 1; }
+}
+
+/* Entrances: hidden only when the script runs. */
+.js [data-reveal] > * { opacity: 0; transform: translateY(24px); transition: opacity .7s var(--ease), transform .7s var(--ease); }
+.js [data-reveal].in > * { opacity: 1; transform: none; }
+.js [data-reveal].in > *:nth-child(2) { transition-delay: 80ms; } .js [data-reveal].in > *:nth-child(3) { transition-delay: 160ms; } .js [data-reveal].in > *:nth-child(4) { transition-delay: 240ms; }
+.js .hero .shelf { animation: drop .9s .35s var(--ease) both; }
+@keyframes drop { from { transform: translateY(-104%); } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  .js [data-reveal] > * { opacity: 1; transform: none; }
+}
+</style>
+</head>
+<body>
+<script>document.documentElement.classList.add('js')</script>
+
+<nav class="nav" aria-label="Main">
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="screenshots/icon.png" alt="" width="28" height="28">Stash</a>
+    <ul class="nav__links">
+      <li><a href="#clipboard">Clipboard</a></li>
+      <li><a href="#tools">Tools</a></li>
+      <li><a href="#privacy">Privacy</a></li>
+      <li><a href="#install">Install</a></li>
+      <li><a href="#faq">FAQ</a></li>
+    </ul>
+    <a class="btn btn--primary btn--small" href="https://github.com/srikarnadella/Stash/releases/latest/download/Stash.dmg">Download</a>
+  </div>
+</nav>
+
+<main id="top">
+  <section class="hero wrap" aria-labelledby="hero-title">
+    <div class="hero__top" data-reveal>
+      <h1 id="hero-title">Copy once.<br>Paste forever.</h1>
+      <div class="hero__intro">
+        <p class="lead">Stash is a free Mac app that keeps everything you copy, and 47 everyday tools, in a shelf that drops from the top of your screen.</p>
+        <div class="hero__actions">
+          <a class="btn btn--primary" href="https://github.com/srikarnadella/Stash/releases/latest/download/Stash.dmg">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M6 11l6 6 6-6M5 20h14"/></svg>
+            Download for Mac</a>
+          <button class="link" type="button" data-toggle-shelf>Try the shelf: <kbd>⌃⌘V</kbd></button>
+        </div>
+        <p class="hero__meta">Free and open source · macOS 15 or later · Apple silicon and Intel · 4.8 MB</p>
+      </div>
+    </div>
+
+    <div class="screen" data-reveal>
+      <div>
+        <div class="screen__notch" aria-hidden="true"></div>
+        <div class="shelf" id="shelf" data-ui role="region" aria-label="Stash shelf demo">
+          <div class="shelf__search">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8e8e93" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+            <input id="shelf-search" type="search" placeholder="Search… (try app:safari, type:link)" aria-label="Search clips" autocomplete="off">
+            <span class="shelf__keys">click to copy · tab switches · esc closes</span>
+          </div>
+          <div class="shelf__tabs" role="tablist" aria-label="Shelf mode">
+            <button class="tab" role="tab" aria-selected="true" data-mode="clips">Clipboard <span id="clip-count">6</span></button>
+            <button class="tab" role="tab" aria-selected="false" data-mode="tools">Shortcuts <span>4</span></button>
+          </div>
+          <div class="shelf__row" id="shelf-row" aria-live="polite"></div>
+        </div>
+      </div>
+      <div class="screen__hint">
+        <span><strong>It's live.</strong> Select any text on this page and copy it. It lands in the shelf.</span>
+        <span>On your Mac: <kbd>⌃⌘V</kbd> opens it, <kbd>⌃⌘1</kbd>–<kbd>⌃⌘0</kbd> paste without opening anything.</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="showcase" aria-labelledby="showcase-title">
+    <div class="wrap showcase__head" data-reveal>
+      <h2 id="showcase-title">Looks like it shipped with your Mac.</h2>
+      <div>
+        <div class="showcase__caption" aria-live="polite">
+          <h3 id="cap-title">The shelf</h3>
+          <p class="muted" id="cap-text">Clipboard and Shortcuts in one shelf; Tab switches between them. Images are searchable by the words inside them, and 1 to 9 runs a tool.</p>
+        </div>
+        <div class="reel__controls">
+          <button class="round" type="button" data-reel="-1" aria-label="Previous screenshot"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+          <button class="round" type="button" data-reel="1" aria-label="Next screenshot"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <div class="reel" id="reel">
+      <figure class="is-on" data-title="The shelf" data-text="Clipboard and Shortcuts in one shelf; Tab switches between them. Images are searchable by the words inside them, and 1 to 9 runs a tool.">
+        <img src="screenshots/shelf-clipboard.png" alt="The Stash shelf in Clipboard mode, showing copied text, a link, a color, an image and JSON" width="1600" height="452">
+        <img src="screenshots/shelf-shortcuts.png" alt="The Stash shelf in Shortcuts mode with Color Picker, Stay Awake, Word to PDF and Display Control tiles" width="1600" height="452" loading="lazy"></figure>
+      <figure data-title="Every tool, one window" data-text="Open Stash from the menu bar or Spotlight. Every tool is sorted by what it works on, and drags straight onto the shelf.">
+        <img src="screenshots/main-home.png" alt="The Stash main window with tool categories, recent tools and the Shortcuts list" width="1600" height="1114" loading="lazy"></figure>
+      <figure data-title="Screen + Camera" data-text="Record your screen with your camera in a corner or side by side, and change the layout while you record.">
+        <img src="screenshots/tool-screen-camera.png" alt="The Screen + Camera tool with a layout panel and a round camera bubble in the corner" width="1600" height="1114" loading="lazy"></figure>
+    </div>
+  </section>
+
+  <section class="clipboard wrap" id="clipboard" aria-labelledby="clipboard-title">
+    <div class="split">
+      <div class="split__stage">
+        <div class="mini" data-ui>
+          <div class="mini__bar"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8e8e93" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span id="mini-query">All clips</span></div>
+          <div class="mini__grid" id="mini-grid"></div>
+          <div class="mini__toast" id="mini-toast" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2ee6a6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+            Not saved: your password manager marked this copy as secret.</div>
+        </div>
+      </div>
+      <div class="split__steps">
+        <header data-reveal>
+          <h2 id="clipboard-title">Find anything you copied.</h2>
+          <p class="lead muted">Stash keeps your history on your Mac and finds a clip by what it is, where it came from or when. Try the controls; the shelf beside them is the real filter logic.</p>
+        </header>
+        <div class="step" data-reveal>
+          <h3>Filter by what it is.</h3>
+          <p class="muted">Text, links, images, files and colors each get their own tab, with a count.</p>
+          <div class="control seg" role="group" aria-label="Clip type">
+            <button aria-pressed="true" data-type="all">All</button>
+            <button aria-pressed="false" data-type="text">Text</button>
+            <button aria-pressed="false" data-type="link">Links</button>
+            <button aria-pressed="false" data-type="color">Colors</button>
+            <button aria-pressed="false" data-type="code">Code</button>
+          </div>
+        </div>
+        <div class="step" data-reveal>
+          <h3>Search like you remember it.</h3>
+          <p class="muted">Type words, or filters such as <b>app:safari</b>, <b>type:image</b>, <b>today</b> or <b>&gt;1w</b>.</p>
+          <label class="control field">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+            <input id="mini-search" type="search" value="" placeholder="app:terminal" aria-label="Search the clips beside">
+          </label>
+        </div>
+        <div class="step" data-reveal>
+          <h3>Change it on the way out.</h3>
+          <p class="muted">Transform text, colors and images before you paste, without touching the original.</p>
+          <div class="control seg" role="group" aria-label="Text transform">
+            <button aria-pressed="true" data-tx="none">As copied</button>
+            <button aria-pressed="false" data-tx="upper">UPPERCASE</button>
+            <button aria-pressed="false" data-tx="lower">lowercase</button>
+            <button aria-pressed="false" data-tx="title">Title Case</button>
+          </div>
+        </div>
+        <div class="step" data-reveal>
+          <h3>Passwords never land here.</h3>
+          <p class="muted">Copies that password managers mark as secret are skipped, so your history never holds them.</p>
+          <div class="control"><button class="btn btn--plain" type="button" id="copy-secret">Copy a password</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="tools wrap" id="tools" aria-labelledby="tools-title">
+    <div class="tools__head" data-reveal>
+      <h2 id="tools-title">47 tools. Zero browser tabs.</h2>
+      <p class="lead muted">The jobs you used to search the web for, done on your Mac. Every one is in Spotlight too: press <kbd>⌘Space</kbd> and type “compress pdf”.</p>
+    </div>
+    <div class="tools__cols" id="tool-list"></div>
+  </section>
+
+  <section class="privacy wrap" id="privacy" aria-labelledby="privacy-title">
+    <div class="privacy__inner">
+      <h2 id="privacy-title">Nothing leaves your Mac.</h2>
+      <div class="letter" data-reveal>
+        <p class="lead">Your clipboard holds the most private things you handle all day: messages, addresses, codes, drafts. So Stash keeps them where they already are.</p>
+        <p>There is no account to make and no server to send anything to. Your clips live in a small database in your Library folder, and tool results go to your Downloads folder. <mark>Every tool runs on your Mac</mark>, using frameworks that ship with macOS.</p>
+        <p>The one exception is the Network Speed Test, which has to reach the internet to measure it; it uses Apple's own built-in <b>networkQuality</b>. Download Video fetches the link you give it, and nothing else.</p>
+        <p>Copies your password manager marks as secret are never saved. And because Stash is open source, you don't have to take any of this on trust: every line is on GitHub.</p>
+        <p class="sign">Free, local, yours.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="install wrap" id="install" aria-labelledby="install-title">
+    <header class="install__head" data-reveal>
+      <h2 id="install-title">Set up in a minute.</h2>
+      <p class="lead muted">Stash isn't sold through the App Store, so macOS asks you to allow it once.</p>
+    </header>
+    <div class="split">
+      <div class="split__steps">
+        <div class="step" data-step="1" data-reveal>
+          <h3>First, drag it to Applications.</h3>
+          <p class="muted">Open Stash.dmg and drag Stash onto the Applications folder. It runs on Apple silicon and Intel Macs.</p>
+        </div>
+        <div class="step" data-step="2" data-reveal>
+          <h3>Then allow it once.</h3>
+          <p class="muted">Open Stash. When macOS says it can't verify the app, open System Settings → Privacy &amp; Security and click Open Anyway.</p>
+        </div>
+        <div class="step" data-step="3" data-reveal>
+          <h3>Last, press <kbd>⌃⌘V</kbd>.</h3>
+          <p class="muted">Turn on Accessibility when Stash asks, so it can paste for you. Then your shelf is ready.</p>
+          <div class="control"><a class="btn btn--primary" href="https://github.com/srikarnadella/Stash/releases/latest/download/Stash.dmg">Download for Mac</a></div>
+        </div>
+      </div>
+      <div class="split__stage" data-state="1" id="install-stage">
+        <div class="state state--1" aria-hidden="true">
+          <div class="win" data-ui>
+            <div class="win__bar"><i></i><i></i><i></i><b>Stash</b></div>
+            <div class="win__body dmg">
+              <figure><img src="screenshots/icon.png" alt="" width="96" height="96">Stash</figure>
+              <svg class="drag" width="90" height="24" viewBox="0 0 90 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h72"/><path d="m70 4 10 8-10 8" stroke-dasharray="0"/></svg>
+              <figure><div class="folder"></div>Applications</figure>
+            </div>
+          </div>
+        </div>
+        <div class="state state--2" aria-hidden="true">
+          <div class="win" data-ui>
+            <div class="win__bar"><i></i><i></i><i></i><b>Privacy &amp; Security</b></div>
+            <div class="prefs">
+              <div class="prefs__side"><p>General</p><p>Appearance</p><p>Displays</p><p class="on">Privacy &amp; Security</p><p>Battery</p></div>
+              <div class="prefs__main">
+                <h4>Security</h4>
+                <div class="blocked"><img src="screenshots/icon.png" alt="" width="28" height="28"><p>“Stash” was blocked to protect your Mac.</p><button tabindex="-1">Open Anyway</button></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="state state--3" aria-hidden="true">
+          <div class="win" data-ui>
+            <div class="win__bar"><i></i><i></i><i></i><b>Accessibility</b></div>
+            <div class="prefs__main">
+              <h4>Allow these apps to control your computer</h4>
+              <div class="acc"><span>Terminal</span><i class="switch on"></i></div>
+              <div class="acc"><img src="screenshots/icon.png" alt="" width="26" height="26"><span>Stash</span><i class="switch later"></i></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="faq wrap" id="faq" aria-labelledby="faq-title">
+    <div class="faq__inner">
+      <div>
+        <h2 id="faq-title">Questions.</h2>
+        <ul class="qs" id="qs"></ul>
+      </div>
+      <div class="answer" id="answer" aria-live="polite"></div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="tiles">
+    <div class="t t--statement">
+      <p>Your clipboard and toolbox, kept on your Mac.</p>
+      <p class="small muted">© 2026 Stash. Free and open source.</p>
+    </div>
+    <nav class="t t--nav" aria-label="Footer">
+      <ul>
+        <li><a href="#clipboard">Clipboard</a></li>
+        <li><a href="#tools">Tools</a></li>
+        <li><a href="#privacy">Privacy</a></li>
+        <li><a href="#install">Install</a></li>
+        <li><a href="#faq">FAQ</a></li>
+      </ul>
+    </nav>
+    <div class="t t--meta">
+      <p>Version 3.0</p>
+      <p class="small muted">macOS 15 or later<br>Apple silicon and Intel</p>
+    </div>
+    <div class="t t--gh">
+      <p class="small muted">Source, issues and every release</p>
+      <a href="https://github.com/srikarnadella/Stash">github.com/srikarnadella/Stash</a>
+    </div>
+    <div class="t t--word" aria-hidden="true"><span>Stash</span></div>
+    <a class="t t--cta" href="https://github.com/srikarnadella/Stash/releases/latest/download/Stash.dmg">
+      <b>Download Stash<br>for Mac</b>
+      <svg width="56" height="56" viewBox="0 0 56 56" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 14l28 28M42 18v24H18"/></svg>
+    </a>
+  </div>
+</footer>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const APPS = { Mail: '#3b82f6', Safari: '#0a84ff', Figma: '#a259ff', Finder: '#5ab0f5', Terminal: '#3a3a3c', Notes: '#ffcc00', 'This page': '#2ee6a6' };
+
+/* ---------- Clips: shared by the hero shelf and the clipboard section ---------- */
+const clips = [
+  { type: 'text', app: 'Mail', ago: 'now', mins: 0, text: "Thanks for reaching out! I'll get back to you by Friday with the updated proposal." },
+  { type: 'link', app: 'Safari', ago: '3m', mins: 3, title: 'developer.apple.com', text: 'https://developer.apple.com/documentation/vision' },
+  { type: 'color', app: 'Figma', ago: '8m', mins: 8, title: 'Primary', text: '#FF5A5F' },
+  { type: 'code', app: 'Terminal', ago: '22m', mins: 22, title: 'Test user JSON', text: '{"user":{"id":42,"name":"Ada","roles":["admin","editor"]}}' },
+  { type: 'text', app: 'Notes', ago: '1h', mins: 60, text: 'Pick up the dry cleaning before 6, then call the landlord about the heating.' },
+  { type: 'link', app: 'Safari', ago: '2d', mins: 2880, title: 'github.com', text: 'https://github.com/srikarnadella/Stash' },
+];
+
+// Black or white text, whichever reads better on a clip's color.
+function inkOn(hex) { const n = parseInt(hex.slice(1), 16), l = [n >> 16, n >> 8 & 255, n & 255].map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * l[0] + .7152 * l[1] + .0722 * l[2] > .18 ? '#000' : '#fff'; }
+const titleCase = s => s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+function transform(t, tx) { return tx === 'upper' ? t.toUpperCase() : tx === 'lower' ? t.toLowerCase() : tx === 'title' ? titleCase(t) : t; }
+
+function clipHTML(c, i, tx = 'none') {
+  const appDot = `<i class="clip__app" style="background:${APPS[c.app] || '#636366'}"></i>`;
+  const badge = i < 10 ? `<span class="clip__badge">⌃⌘${(i + 1) % 10}</span>` : '';
+  let body;
+  if (c.type === 'link') body = `<div class="clip__title">${esc(c.title)}</div><div class="clip__link">${esc(c.text.replace(/^https?:\/\/[^/]+/, '') || '/')}</div>`;
+  else if (c.type === 'color') body = `<div class="clip__title">${esc(c.title)}</div><div style="margin-top:auto;font-weight:700;font-size:17px">${esc(c.text)}</div>`;
+  else if (c.type === 'code') body = `<div class="clip__title">${esc(c.title)}</div><div class="clip__code">${esc(c.text)}</div>`;
+  else body = esc(transform(c.text, tx));
+  const style = c.type === 'color' ? ` style="background:${c.text};color:${inkOn(c.text)}"` : '';
+  return `<button class="clip clip--${c.type}${c.isNew ? ' is-new' : ''}" type="button" data-i="${i}"${style} aria-label="Copy: ${esc(c.title || c.text).slice(0, 80)}">
+    <div class="clip__body" style="display:flex;flex-direction:column">${body}</div>
+    <div class="clip__foot">${appDot}${esc(c.ago)}${badge}</div></button>`;
+}
+
+// The same filter grammar as the app: words, app:, type:, today, >1w.
+function matches(c, q) {
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every(w => {
+    if (w.startsWith('app:')) return c.app.toLowerCase().replace(/\s/g, '').startsWith(w.slice(4));
+    if (w.startsWith('type:')) { const t = w.slice(5).replace(/s$/, ''); return c.type === t || (t === 'text' && c.type === 'code'); }
+    if (w === 'today') return c.mins < 1440;
+    const age = w.match(/^([<>])(\d+)([mhdw])$/);
+    if (age) { const m = +age[2] * { m: 1, h: 60, d: 1440, w: 10080 }[age[3]]; return age[1] === '>' ? c.mins > m : c.mins < m; }
+    return `${c.title || ''} ${c.text} ${c.app}`.toLowerCase().includes(w);
+  });
+}
+
+async function copyClip(btn, text) {
+  try { await navigator.clipboard.writeText(text); } catch {}
+  btn.classList.add('is-copied'); setTimeout(() => btn.classList.remove('is-copied'), 900);
+}
+
+/* ---------- Hero shelf ---------- */
+const shelf = $('#shelf'), row = $('#shelf-row'), search = $('#shelf-search');
+let mode = 'clips';
+const tools = [
+  { name: 'Color Picker', note: 'Runs instantly', c: 'var(--images)', copy: '#2EE6A6' },
+  { name: 'Stay Awake', note: 'Runs instantly', c: 'var(--mac)' },
+  { name: 'Word to PDF', note: 'Opens the tool', c: 'var(--docs)' },
+  { name: 'Display Control', note: 'Opens the tool', c: 'var(--mac)' },
+];
+function renderShelf() {
+  const q = search.value.trim();
+  if (mode === 'clips') {
+    const list = clips.map((c, i) => [c, i]).filter(([c]) => matches(c, q));
+    row.innerHTML = list.length ? list.map(([c, i]) => clipHTML(c, i)).join('') : '<p class="empty">No clips match. Try app:safari or type:color.</p>';
+    clips.forEach(c => delete c.isNew);
+  } else {
+    row.innerHTML = tools.filter(t => t.name.toLowerCase().includes(q.toLowerCase())).map((t, i) =>
+      `<button class="tile" type="button" style="background:${t.c}" data-tool="${i}"><b>${t.name}</b><small><span>${t.note}</span><span>${i + 1}</span></small></button>`).join('');
+  }
+  $('#clip-count').textContent = clips.length;
+}
+row.addEventListener('click', e => {
+  const b = e.target.closest('.clip'); if (b) { const c = clips[+b.dataset.i]; copyClip(b, c.text); return; }
+  const t = e.target.closest('.tile'); if (t) location.hash = 'tools';
+});
+search.addEventListener('input', renderShelf);
+$$('.tab').forEach(t => t.addEventListener('click', () => setMode(t.dataset.mode)));
+function setMode(m) { mode = m; $$('.tab').forEach(t => t.setAttribute('aria-selected', t.dataset.mode === m)); renderShelf(); }
+function toggleShelf(force) {
+  const up = force ?? !shelf.classList.contains('is-up');
+  shelf.style.animation = 'none';
+  shelf.classList.toggle('is-up', up);
+  if (!up) { shelf.scrollIntoView({ block: 'center', behavior: 'smooth' }); setTimeout(() => search.focus({ preventScroll: true }), 300); }
+}
+$('[data-toggle-shelf]').addEventListener('click', () => {
+  if (shelf.classList.contains('is-up')) toggleShelf(false);
+  else { toggleShelf(true); setTimeout(() => toggleShelf(false), 450); }
+});
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.metaKey && e.key.toLowerCase() === 'v') { e.preventDefault(); toggleShelf(); }
+  else if (e.key === 'Escape' && shelf.contains(document.activeElement)) { toggleShelf(true); }
+  else if (e.key === 'Tab' && document.activeElement === search) { e.preventDefault(); setMode(mode === 'clips' ? 'tools' : 'clips'); }
+});
+// The live thing: whatever the visitor copies on this page lands in the shelf.
+document.addEventListener('copy', () => {
+  const t = String(getSelection()).trim(); if (!t || t === clips[0].text) return;
+  clips.forEach(c => { if (c.ago === 'now') { c.ago = '1m'; c.mins = 1; } });
+  const isLink = /^https?:\/\/\S+$/.test(t), isColor = /^#[0-9a-f]{6}$/i.test(t);
+  clips.unshift({ type: isLink ? 'link' : isColor ? 'color' : 'text', app: 'This page', ago: 'now', mins: 0, text: t.slice(0, 400),
+    title: isLink ? new URL(t).hostname : isColor ? 'Color' : undefined, isNew: true });
+  if (clips.length > 30) clips.pop();
+  setMode('clips'); search.value = ''; renderShelf(); renderMini();
+});
+renderShelf();
+
+/* ---------- Showcase reel ---------- */
+const reel = $('#reel'), figs = $$('#reel figure');
+const reelObs = new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) { figs.forEach(f => f.classList.toggle('is-on', f === e.target)); $('#cap-title').textContent = e.target.dataset.title; $('#cap-text').textContent = e.target.dataset.text; }
+}), { root: reel, threshold: 0.6 });
+figs.forEach(f => reelObs.observe(f));
+$$('[data-reel]').forEach(b => b.addEventListener('click', () => {
+  const i = figs.findIndex(f => f.classList.contains('is-on')), n = figs[Math.max(0, Math.min(figs.length - 1, i + +b.dataset.reel))];
+  reel.scrollTo({ left: n.offsetLeft - (reel.clientWidth - n.clientWidth) / 2, behavior: 'smooth' });
+}));
+figs.forEach(f => f.addEventListener('click', () => reel.scrollTo({ left: f.offsetLeft - (reel.clientWidth - f.clientWidth) / 2, behavior: 'smooth' })));
+
+/* ---------- Clipboard section: fixed output, live controls ---------- */
+let mType = 'all', mTx = 'none';
+const miniSearch = $('#mini-search');
+function renderMini() {
+  const q = miniSearch.value.trim();
+  const list = clips.map((c, i) => [c, i]).filter(([c]) => (mType === 'all' || c.type === mType) && matches(c, q)).slice(0, 4);
+  $('#mini-grid').innerHTML = list.length ? list.map(([c, i]) => clipHTML(c, i, mTx)).join('') : '<p class="empty" style="grid-column:1/-1">No clips match.</p>';
+  $('#mini-query').textContent = [mType !== 'all' && `type:${mType}`, q, mTx !== 'none' && `→ ${$(`[data-tx="${mTx}"]`).textContent}`].filter(Boolean).join('  ') || 'All clips';
+}
+function seg(sel, attr, set) {
+  $$(sel).forEach(b => b.addEventListener('click', () => { $$(sel).forEach(x => x.setAttribute('aria-pressed', x === b)); set(b.dataset[attr]); renderMini(); }));
+}
+seg('[data-type]', 'type', v => mType = v);
+seg('[data-tx]', 'tx', v => mTx = v);
+miniSearch.addEventListener('input', renderMini);
+$('#mini-grid').addEventListener('click', e => { const b = e.target.closest('.clip'); if (b) { const c = clips[+b.dataset.i]; copyClip(b, c.type === 'text' ? transform(c.text, mTx) : c.text); } });
+$('#copy-secret').addEventListener('click', () => { const t = $('#mini-toast'); t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, 3200); });
+renderMini();
+
+/* ---------- Tools ---------- */
+const TOOLS = {
+  Video: ['video', [['Download Video', 'Save a video from a link'], ['Record Screen', 'Record your screen to a video file'], ['Screen + Camera', 'Your screen with your camera on top'], ['Video to GIF', 'Turn a clip into an animated GIF'], ['Compress Video', 'Smaller files that still look good']]],
+  Audio: ['audio', [['Record Audio', 'Record from your microphone'], ['Extract Audio', 'Pull the sound out of a video'], ['Convert Audio', 'M4A, WAV, AIFF and Apple Lossless']]],
+  Images: ['images', [['Screenshot', 'An area, a window or the whole screen'], ['Convert Images', 'PNG, JPEG, HEIC, TIFF, GIF and BMP'], ['Compress Images', 'Make photos smaller for sharing'], ['Rotate & Flip', 'Turn or mirror images in bulk'], ['Remove Metadata', 'Strip location, camera and date'], ['Color Picker', 'Pick any color on screen']]],
+  Docs: ['docs', [['PDF to Word', 'An editable Word document'], ['Word to PDF', 'Word, RTF, ODT or HTML'], ['Merge PDFs', 'PDFs and images into one'], ['Organize PDF', 'Reorder, rotate and remove pages'], ['Extract Pages', 'Chosen pages as a new PDF'], ['Delete Pages', 'Remove pages from a PDF'], ['Split PDF', 'Into pages or page ranges'], ['PDF to Images', 'Every page as PNG or JPEG'], ['Markdown to PDF', 'Nicely typeset .md files'], ['PowerPoint to PDF', 'PPTX and Keynote slides'], ['Sign PDF', 'Draw or type your signature'], ['Compress PDF', 'Shrink PDFs for email']]],
+  Files: ['files', [['Find Duplicates', 'Clear identical files'], ['Zip & Unzip', 'Make a .zip, or open one'], ['Organize Downloads', 'Sort Downloads into folders']]],
+  Mac: ['mac', [['Clipboard History', 'Everything you copied, in the shelf'], ['Network Speed Test', 'Download, upload, responsiveness'], ['Disk Speed Test', 'How fast your drives read and write'], ['Display Control', 'Brightness and resolution'], ['Battery Health', 'Capacity, cycles, temperature'], ['Clean Keyboard', 'Lock the keys to wipe them'], ['Fix “App Is Damaged”', 'Open apps macOS wrongly blocks'], ['Storage Explorer', "See what's filling your disk"], ['Stay Awake', 'Keep your Mac from sleeping'], ['Wi-Fi QR Code', 'Share your Wi-Fi with a code'], ['Uninstall App', 'An app and its leftovers'], ['Eject Disks', 'Every external drive at once']]],
+  Developer: ['developer', [['JSON Formatter', 'Pretty-print and validate'], ['Clean Links', 'Strip tracking junk'], ['Password Generator', 'Passwords and passphrases'], ['Time Converter', 'Unix time ↔ dates and zones'], ['CSV ↔ JSON', 'Spreadsheets to JSON and back'], ['Hash Generator', 'MD5, SHA-1, SHA-256, SHA-512']]],
+};
+$('#tool-list').innerHTML = Object.entries(TOOLS).map(([cat, [key, list]]) =>
+  `<div class="group" style="--c:var(--${key})" data-reveal><h3>${cat}</h3><ul>${list.map(([n, s]) => `<li><b>${esc(n)}</b><span>${esc(s)}</span></li>`).join('')}</ul></div>`).join('');
+
+/* ---------- Install: the stage follows the statement in view ---------- */
+const stage = $('#install-stage'), steps = $$('.install .step');
+const stepObs = new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) { stage.dataset.state = e.target.dataset.step; steps.forEach(s => s.classList.toggle('is-on', s === e.target)); }
+}), { rootMargin: '-45% 0px -45% 0px' });
+steps.forEach(s => stepObs.observe(s));
+steps[0].classList.add('is-on');
+
+/* ---------- FAQ ---------- */
+const FAQ = [
+  ['Is Stash really free?', ['Yes. No trial, no subscription, no account. It is open source, so you can read and build every line yourself.']],
+  ['Why does macOS say it can’t verify Stash?', ['Apple only skips that warning for apps signed with a paid developer certificate and checked by Apple. Stash isn’t, yet. Open System Settings → Privacy & Security and click Open Anyway; you only do it once.']],
+  ['Does anything I copy leave my Mac?', ['No. Your history stays in ~/Library/Application Support/Stash. Only the Network Speed Test and Download Video reach the internet, and only when you run them.']],
+  ['Will it save my passwords?', ['No. Copies that password managers mark as secret are skipped and never stored.']],
+  ['Which Macs does it run on?', ['Any Mac with macOS 15 Sequoia or later, Apple silicon or Intel.']],
+  ['Why does it want Accessibility?', ['So it can paste the clip you pick into the app you were using. Without it Stash still copies; you press ⌘V yourself.']],
+  ['Can Download Video handle YouTube?', ['Direct video links work out of the box. For YouTube and similar sites, install yt-dlp with Homebrew: brew install yt-dlp.']],
+  ['How do I uninstall it?', ['Quit Stash from the menu bar and drag it from Applications to the Trash. Your history is in ~/Library/Application Support/Stash if you want it gone too.']],
+];
+const qs = $('#qs'), answer = $('#answer');
+qs.innerHTML = FAQ.map(([q, a], i) => `<li><button class="q" type="button" aria-expanded="${i === 0}" aria-controls="answer" data-q="${i}">${esc(q)}</button><div class="a-inline">${a.map(p => `<p>${esc(p)}</p>`).join('')}</div></li>`).join('');
+function pick(i) {
+  $$('.q').forEach(b => b.setAttribute('aria-expanded', +b.dataset.q === i));
+  answer.innerHTML = FAQ[i][1].map(p => `<p>${esc(p)}</p>`).join('');
+}
+$$('.q').forEach(b => { const i = +b.dataset.q; b.addEventListener('click', () => pick(i)); b.addEventListener('focus', () => pick(i)); b.addEventListener('mouseenter', () => matchMedia('(min-width: 901px)').matches && pick(i)); });
+pick(0);
+
+/* ---------- Entrances ---------- */
+const revObs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); revObs.unobserve(e.target); } }), { threshold: 0.12 });
+$$('[data-reveal]').forEach(el => revObs.observe(el));
+</script>
+</body>
+</html>

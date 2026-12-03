@@ -8,7 +8,7 @@ Clipboard history, a Shortcuts shelf and a toolbox of 47 tools for macOS — all
 
 ## Download
 
-**[⬇ Download Stash.dmg](https://github.com/srikarnadella/Stash/releases/latest/download/Stash.dmg)** — macOS 15 or later, Apple Silicon and Intel.
+**[⬇ Download Stash.dmg](https://github.com/srikarnadella/Stash/releases/latest/download/Stash.dmg)** · [Website](https://srikarnadella.github.io/Stash/) — macOS 15 or later, Apple Silicon and Intel.
 
 1. Open `Stash.dmg` and drag **Stash** onto **Applications**.
 2. Open Stash from Applications. macOS will say it can't verify the app (it isn't notarized by Apple). Click **Done**, then open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to Stash and confirm. You only do this once.
