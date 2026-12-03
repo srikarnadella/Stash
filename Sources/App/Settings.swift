@@ -1,0 +1,180 @@
+// Settings: defaults, shortcut labels, the menu-bar glyph, and the Settings window.
+import AppKit
+import SwiftUI
+import Combine
+import Carbon.HIToolbox
+import Vision
+import CryptoKit
+import ServiceManagement
+import UniformTypeIdentifiers
+import SQLite3
+
+// MARK: - Settings
+
+let hotkeyMods: [(label: String, flags: Int)] = [("⌃⌘", cmdKey | controlKey), ("⌥⌘", cmdKey | optionKey), ("⇧⌘", cmdKey | shiftKey), ("⌃⌥", controlKey | optionKey)]
+let collectionPalette = ["#FF5A5F", "#FF9F1C", "#FFD60A", "#34C759", "#2EC4B6", "#2E86DE", "#7B61FF", "#FF6FB5"]
+let paletteNames = ["Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink"]
+
+func registerDefaults() {
+    let shots = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location") ?? "~/Desktop"
+    UserDefaults.standard.register(defaults: [
+        "historyLimit": 500, "retentionDays": 0, "hotkeyLetter": "v", "shortcutsLetter": "b", "hotkeyMods": 0, "lightShelf": false,
+        "ignoredApps": "com.apple.keychainaccess\ncom.apple.Passwords",
+        "screenshotsOn": false, "screenshotFolder": (shots as NSString).expandingTildeInPath,
+    ])
+}
+
+var ignoredApps: [String] { (UserDefaults.standard.string(forKey: "ignoredApps") ?? "").split(separator: "\n").map(String.init) }
+var hotkeyParts: [String] {
+    let d = UserDefaults.standard
+    let mods = hotkeyMods[min(d.integer(forKey: "hotkeyMods"), hotkeyMods.count - 1)].label.map(String.init)
+    return mods + [(d.string(forKey: "hotkeyLetter") ?? "v").uppercased()]
+}
+var hotkeyLabel: String { hotkeyParts.joined() }
+// Shortcuts uses the same modifier keys as the clipboard shortcut, with its own letter (B by default).
+var shortcutsHotkeyLabel: String {
+    let d = UserDefaults.standard
+    return hotkeyMods[min(d.integer(forKey: "hotkeyMods"), hotkeyMods.count - 1)].label + (d.string(forKey: "shortcutsLetter") ?? "b").uppercased()
+}
+
+func appName(_ bundle: String) -> String {
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { return bundle }
+    return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+}
+
+// Menu-bar glyph: a little clip card hanging from a notch. Template image, so macOS tints it for light/dark menu bars.
+func menuBarGlyph() -> NSImage {
+    let img = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+        NSColor.black.set()
+        NSBezierPath(roundedRect: NSRect(x: 5, y: 0.8, width: 8, height: 3), xRadius: 1.5, yRadius: 1.5).fill()
+        let panel = NSBezierPath(roundedRect: NSRect(x: 2.25, y: 5.75, width: 13.5, height: 11), xRadius: 3.2, yRadius: 3.2)
+        panel.lineWidth = 1.5
+        panel.stroke()
+        for x in [4.6, 7.7, 10.8] { NSBezierPath(roundedRect: NSRect(x: x, y: 8.6, width: 2.6, height: 2.6), xRadius: 0.8, yRadius: 0.8).fill() }
+        NSBezierPath(roundedRect: NSRect(x: 5.2, y: 13, width: 7.6, height: 1.4), xRadius: 0.7, yRadius: 0.7).fill()
+        return true
+    }
+    img.isTemplate = true
+    return img
+}
+
+func openAccessibilitySettings() {
+    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+}
+
+
+// MARK: - Settings window
+
+struct SettingsView: View {
+    @AppStorage("historyLimit") var limit = 500
+    @AppStorage("retentionDays") var days = 0
+    @AppStorage("hotkeyLetter") var letter = "v"
+    @AppStorage("shortcutsLetter") var shortcutsLetter = "b"
+    @AppStorage("spotlightTools") var spotlightTools = true
+    @AppStorage("hotkeyMods") var mods = 0
+    @AppStorage("lightShelf") var light = false
+    @AppStorage("ignoredApps") var ignored = ""
+    @AppStorage("screenshotsOn") var shotsOn = false
+    @AppStorage("screenshotFolder") var shotFolder = ""
+    @State var loginOn = SMAppService.mainApp.status == .enabled
+    @State var trusted = AXIsProcessTrusted()
+    @State var confirmClear = false
+    var showWelcome: () -> Void = {}
+
+    var ignoredList: [String] { ignored.split(separator: "\n").map(String.init) }
+
+    var body: some View {
+        Form {
+            Section("General") {
+                Toggle("Launch at login", isOn: $loginOn)
+                    .onChange(of: loginOn) { _, on in
+                        if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
+                        loginOn = SMAppService.mainApp.status == .enabled
+                    }
+                HStack {
+                    Text("Open shelf")
+                    Spacer()
+                    Picker("", selection: $mods) { ForEach(hotkeyMods.indices, id: \.self) { Text(hotkeyMods[$0].label).tag($0) } }.labelsHidden().fixedSize()
+                    Picker("", selection: $letter) { ForEach("abcdefghijklmnopqrstuvwxyz".map(String.init), id: \.self) { Text($0.uppercased()).tag($0) } }.labelsHidden().fixedSize()
+                }
+                HStack {
+                    Text("Open Shortcuts")
+                    Spacer()
+                    Text(hotkeyMods[min(mods, hotkeyMods.count - 1)].label).foregroundStyle(.secondary)
+                    Picker("", selection: $shortcutsLetter) { ForEach("abcdefghijklmnopqrstuvwxyz".map(String.init), id: \.self) { Text($0.uppercased()).tag($0) } }.labelsHidden().fixedSize()
+                }
+                if shortcutsLetter == letter { Text("Pick a different letter from the clipboard shortcut.").font(.caption).foregroundStyle(.orange) }
+                Picker("Shelf style", selection: $light) { Text("Dark").tag(false); Text("Light").tag(true) }.pickerStyle(.segmented)
+                Toggle("Show tools in Spotlight", isOn: $spotlightTools)
+                    .onChange(of: spotlightTools) { updateSpotlight() }
+                    .help("Search “compress pdf” or “stay awake” with ⌘Space. Only tools are listed — never your clipboard.")
+                Button("Show Welcome Guide") { showWelcome() }
+            }
+
+            Section {
+                Picker("Keep up to", selection: $limit) { ForEach([100, 250, 500, 1000, 5000], id: \.self) { Text("\($0) clips").tag($0) } }
+                Picker("Delete clips older than", selection: $days) {
+                    Text("Never").tag(0); Text("1 day").tag(1); Text("1 week").tag(7); Text("1 month").tag(30); Text("3 months").tag(90)
+                }
+                Button("Clear History…", role: .destructive) { confirmClear = true }
+            } header: { Text("History") } footer: {
+                Text("Favorites and clips in collections are never deleted automatically.").foregroundStyle(.secondary)
+            }
+            .onChange(of: limit) { Store.shared.trim() }
+            .onChange(of: days) { Store.shared.trim() }
+
+            Section {
+                Toggle("Also save screenshots saved as files", isOn: $shotsOn)
+                HStack {
+                    Text((shotFolder as NSString).abbreviatingWithTildeInPath).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button("Choose…") {
+                        let p = NSOpenPanel()
+                        p.canChooseDirectories = true; p.canChooseFiles = false
+                        p.directoryURL = URL(fileURLWithPath: shotFolder)
+                        if p.runModal() == .OK, let u = p.url { shotFolder = u.path }
+                    }
+                }
+            } header: { Text("Screenshots") } footer: {
+                Text("Screenshots copied to the clipboard are always saved. This adds new image files that appear in the folder.").foregroundStyle(.secondary)
+            }
+
+            Section {
+                ForEach(ignoredList, id: \.self) { b in
+                    HStack {
+                        if let icon = appIcon(b) { Image(nsImage: icon).resizable().frame(width: 18, height: 18) }
+                        Text(appName(b))
+                        Spacer()
+                        Button { ignored = ignoredList.filter { $0 != b }.joined(separator: "\n") } label: { Image(systemName: "minus.circle.fill").foregroundStyle(.secondary) }
+                            .buttonStyle(.borderless)
+                    }
+                }
+                Button("Add App…") {
+                    let p = NSOpenPanel()
+                    p.allowedContentTypes = [.application]
+                    p.directoryURL = URL(fileURLWithPath: "/Applications")
+                    if p.runModal() == .OK, let u = p.url, let b = Bundle(url: u)?.bundleIdentifier, !ignoredList.contains(b) {
+                        ignored = (ignoredList + [b]).joined(separator: "\n")
+                    }
+                }
+            } header: { Text("Never save clips from") } footer: {
+                Text("Password managers that mark copied secrets are always skipped.").foregroundStyle(.secondary)
+            }
+
+            Section("Permissions") {
+                HStack {
+                    Image(systemName: trusted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(trusted ? .green : .orange)
+                    Text(trusted ? "Auto-paste is on" : "Auto-paste needs Accessibility permission")
+                    Spacer()
+                    if !trusted { Button("Open Settings") { openAccessibilitySettings() } }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 480, height: 760)
+        .confirmationDialog("Clear history?", isPresented: $confirmClear) {
+            Button("Clear History", role: .destructive) { Store.shared.clearUnpinned() }
+        } message: { Text("Favorites and collections are kept. You can undo with ⌘Z in the shelf.") }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in trusted = AXIsProcessTrusted() }
+    }
+}

@@ -1,0 +1,522 @@
+// App lifecycle: menu bar item, app menus, hotkeys, showing/hiding the shelf, windows, and sample-data mode.
+import AppKit
+import SwiftUI
+import Combine
+import Carbon.HIToolbox
+import Vision
+import CryptoKit
+import ServiceManagement
+import UniformTypeIdentifiers
+import SQLite3
+
+// MARK: - App
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+    let model = PickerModel()
+    let onboarding = Onboarding()
+    var panel: Panel!
+    var settingsWindow: NSWindow?
+    var onboardingWindow: NSWindow?
+    var statusItem: NSStatusItem!
+    var openItem: NSMenuItem!
+    var pauseItem: NSMenuItem!
+    var ignoreItem: NSMenuItem!
+    var stopRecordingItem: NSMenuItem!
+    var stayAwakeItem: NSMenuItem!
+    var shelfHotkey: EventHotKeyRef?
+    var registeredHotkey = ""
+    var sampler: NSColorSampler?
+    var dropSession = false
+    var dropWatch: Timer?
+    var shortcutsHotkey: EventHotKeyRef?
+    var shortcutsItem: NSMenuItem!
+    var bag: Set<AnyCancellable> = []
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        NSApp.mainMenu = makeMainMenu()
+        if isMock { return runMock() }
+        setupPanel()
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.image = menuBarGlyph()
+        statusItem.button?.imagePosition = .imageLeft
+        statusItem.button?.toolTip = "Stash"
+        let menu = NSMenu()
+        menu.delegate = self
+        stopRecordingItem = menu.addItem(withTitle: "Stop Screen Recording", action: #selector(stopRecording), keyEquivalent: "")
+        stopRecordingItem.target = self
+        openItem = menu.addItem(withTitle: "Open Shelf", action: #selector(show as () -> Void), keyEquivalent: "")
+        openItem.target = self
+        shortcutsItem = menu.addItem(withTitle: "Open Shortcuts", action: #selector(openShortcuts), keyEquivalent: "")
+        shortcutsItem.target = self
+        menu.addItem(withTitle: "Open Stash", action: #selector(openMain), keyEquivalent: "o").target = self
+        menu.addItem(withTitle: "Pick Color from Screen", action: #selector(pickColor), keyEquivalent: "").target = self
+        stayAwakeItem = menu.addItem(withTitle: "Stay Awake", action: #selector(toggleStayAwake), keyEquivalent: "")
+        stayAwakeItem.target = self
+        pauseItem = menu.addItem(withTitle: "Pause Capture", action: #selector(togglePause), keyEquivalent: "")
+        pauseItem.target = self
+        ignoreItem = menu.addItem(withTitle: "Never Save from This App", action: #selector(ignoreFrontApp), keyEquivalent: "")
+        ignoreItem.target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Welcome Guide", action: #selector(showOnboarding), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "About Stash", action: #selector(showAbout), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        statusItem.menu = menu
+
+        // Menu-bar badge: recording, then paste-queue count.
+        Publishers.CombineLatest4(PasteQueue.shared.$active, PasteQueue.shared.$items, ScreenRecorder.shared.$recording, CameraScreenRecorder.shared.$recording)
+            .sink { [weak self] active, items, screenRec, camRec in
+                let rec = screenRec || camRec
+                self?.statusItem.button?.title = rec ? " ● REC" : active ? " \(items.count)" : ""
+                self?.statusItem.button?.contentTintColor = rec ? .systemRed : nil
+            }
+            .store(in: &bag)
+
+        installHotkeyHandler()
+        registerShelfHotkey()
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.registerShelfHotkey() }
+        let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0]
+        for (i, key) in digits.enumerated() {
+            registerHotkey(key) { if Store.shared.clips.indices.contains(i) { paste(Store.shared.clips[i]) } }
+        }
+
+        Store.shared.trim()
+        watcher.start()
+        // Opening Stash again (Finder, Spotlight, Dock) shows the main window. Menu-bar apps don't get the usual
+        // "reopen" callback, so listen for the request directly.
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleReopen(_:withReply:)),
+                                                     forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEReopenApplication))
+        if !UserDefaults.standard.bool(forKey: "onboarded") { showOnboarding() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { updateSpotlight() }
+        fixLoginItemLocation()
+    }
+
+    func applicationWillTerminate(_ n: Notification) {
+        Store.shared.purgeTrash()
+        Caffeine.shared.stop()
+    }
+
+    // Clicking the Dock icon (shown while the main window is open) brings the window back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { MainWindowController.shared.show() }
+        return true
+    }
+
+    // Standard Mac menus for Stash's windows: ⌘W closes a window (Stash keeps running in the menu bar),
+    // ⌘Q quits, and ⌘C/⌘V/⌘A/⌘Z work in text fields. Shown while a Stash window is in front.
+    func makeMainMenu() -> NSMenu {
+        let main = NSMenu()
+        func submenu(_ title: String, _ items: [NSMenuItem]) {
+            let holder = NSMenuItem()
+            let m = NSMenu(title: title)
+            items.forEach(m.addItem)
+            holder.submenu = m
+            main.addItem(holder)
+        }
+        func item(_ title: String, _ action: Selector?, _ key: String, _ mods: NSEvent.ModifierFlags = .command, target: AnyObject? = nil) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            i.keyEquivalentModifierMask = mods
+            i.target = target
+            return i
+        }
+        submenu("Stash", [
+            item("About Stash", #selector(showAbout), "", target: self),
+            .separator(),
+            item("Settings…", #selector(openSettings), ",", target: self),
+            .separator(),
+            item("Hide Stash", #selector(NSApplication.hide(_:)), "h"),
+            item("Quit Stash", #selector(NSApplication.terminate(_:)), "q"),
+        ])
+        submenu("File", [
+            item("Open Shortcuts", #selector(openShortcuts), "", target: self),
+            .separator(),
+            item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
+        ])
+        submenu("Edit", [
+            item("Undo", Selector(("undo:")), "z"),
+            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Select All", #selector(NSText.selectAll(_:)), "a"),
+        ])
+        submenu("Window", [
+            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item("Zoom", #selector(NSWindow.performZoom(_:)), ""),
+        ])
+        return main
+    }
+
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([NSUserActivityRestoring]) -> Void) -> Bool { handleSpotlight(userActivity) }
+
+    // If "open at login" was registered from another copy of the app (an old build, or the old Clipshelf name),
+    // register it again from this one so macOS launches the right app at login. Runs once per location.
+    func fixLoginItemLocation() {
+        let path = Bundle.main.bundlePath, d = UserDefaults.standard
+        guard path.hasPrefix("/Applications/"), SMAppService.mainApp.status == .enabled, d.string(forKey: "loginItemPath") != path else { return }
+        try? SMAppService.mainApp.unregister()
+        try? SMAppService.mainApp.register()
+        d.set(path, forKey: "loginItemPath")
+    }
+
+    @objc func openMain() { MainWindowController.shared.show() }
+    @objc func handleReopen(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) { MainWindowController.shared.show() }
+    @objc func openShortcuts() { show(mode: .shortcuts) }
+    @objc func stopRecording() {
+        Task {
+            if ScreenRecorder.shared.recording { await ScreenRecorder.shared.stop() }
+            if CameraScreenRecorder.shared.recording { await CameraScreenRecorder.shared.stop() }
+        }
+    }
+    @objc func toggleStayAwake() { Caffeine.shared.toggle() }
+
+    // ⌃⌘V opens the clipboard, ⌃⌘B opens Shortcuts (letters and modifiers are set in Settings).
+    // Pressing a shortcut again closes the shelf; pressing the other one switches mode.
+    func registerShelfHotkey() {
+        guard hotkeyLabel + shortcutsHotkeyLabel != registeredHotkey else { return }
+        registeredHotkey = hotkeyLabel + shortcutsHotkeyLabel
+        if let r = shelfHotkey { UnregisterEventHotKey(r) }
+        if let r = shortcutsHotkey { UnregisterEventHotKey(r) }
+        let d = UserDefaults.standard
+        let mods = hotkeyMods[min(d.integer(forKey: "hotkeyMods"), hotkeyMods.count - 1)].flags
+        let clipLetter = d.string(forKey: "hotkeyLetter") ?? "v", shortLetter = d.string(forKey: "shortcutsLetter") ?? "b"
+        shelfHotkey = registerHotkey(Int(keyCode(for: clipLetter)), mods: mods) { [weak self] in self?.toggleShelf(.clips) }
+        if shortLetter != clipLetter {
+            shortcutsHotkey = registerHotkey(Int(keyCode(for: shortLetter, fallback: kVK_ANSI_B)), mods: mods) { [weak self] in self?.toggleShelf(.shortcuts) }
+        }
+        openItem?.title = "Open Clipboard (\(hotkeyLabel))"
+        shortcutsItem?.title = "Open Shortcuts (\(shortcutsHotkeyLabel))"
+    }
+
+    func toggleShelf(_ mode: ShelfMode) {
+        if panel.isVisible && model.shown && model.mode == mode { hide() } else if panel.isVisible && model.shown { model.mode = mode } else { show(mode: mode) }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        // Clicking the menu-bar icon doesn't activate us, so the frontmost app is still the one the user was in.
+        let front = NSWorkspace.shared.frontmostApplication
+        ignoreItem.isHidden = front?.bundleIdentifier == nil || ignoredApps.contains(front?.bundleIdentifier ?? "")
+        ignoreItem.title = "Never Save from \(front?.localizedName ?? "This App")"
+        ignoreItem.representedObject = front?.bundleIdentifier
+        stopRecordingItem.isHidden = !(ScreenRecorder.shared.recording || CameraScreenRecorder.shared.recording)
+        stayAwakeItem.state = Caffeine.shared.active ? .on : .off
+    }
+
+    @objc func ignoreFrontApp() {
+        guard let b = ignoreItem.representedObject as? String else { return }
+        UserDefaults.standard.set((ignoredApps + [b]).joined(separator: "\n"), forKey: "ignoredApps")
+    }
+
+    func setupPanel() {
+        panel = Panel(contentRect: NSRect(origin: .zero, size: shelfSize),
+                      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.level = .statusBar // sits over the menu bar, hanging from the notch
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.delegate = self
+        let host = NSHostingView(rootView: PickerView(m: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
+        host.sizingOptions = [] // we size the panel ourselves (it grows downward for the preview)
+        panel.contentView = host
+        model.onPick = { [weak self] clip, plain in self?.hide(); paste(clip, plain: plain) }
+        model.act = { [weak self] work in self?.hide(); DispatchQueue.main.async { work() } }
+        model.onSettings = { [weak self] in self?.openSettings() }
+        model.onPickColor = { [weak self] in self?.pickColor() }
+        model.$previewing.receive(on: DispatchQueue.main).sink { [weak self] p in self?.resize(preview: p) }.store(in: &bag)
+
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let self, self.panel.isKeyWindow else { return e }
+            return self.handleKey(e) ? nil : e
+        }
+    }
+
+    // Shelf keyboard handling. Returns true when the key was used.
+    func handleKey(_ e: NSEvent) -> Bool {
+        let m = model, store = Store.shared
+        if m.naming != nil {
+            if e.keyCode == 53 { m.naming = nil; return true }
+            return false
+        }
+        let cmd = e.modifierFlags.contains(.command), shift = e.modifierFlags.contains(.shift)
+        let chars = e.charactersIgnoringModifiers?.lowercased() ?? ""
+        if e.keyCode == 48 { m.mode = m.mode == .clips ? .shortcuts : .clips; return true } // Tab
+        if m.mode == .shortcuts { return handleShortcutKey(e, cmd: cmd, chars: chars) }
+        let items = m.results
+
+        if let n = Int(chars), (1...9).contains(n), !e.modifierFlags.contains(.control) {
+            if cmd { m.selectTab(n - 1); return true }
+            if m.query.isEmpty {
+                if items.indices.contains(n - 1) { m.onPick(items[n - 1], shift) }
+                return true
+            }
+        }
+        switch e.keyCode {
+        case 124, 125: m.selection = min(m.selection + 1, max(items.count - 1, 0)); return true
+        case 123, 126: m.selection = max(m.selection - 1, 0); return true
+        case 36 where cmd, 76 where cmd:
+            let q = m.query.trimmingCharacters(in: .whitespaces)
+            if q.count >= 2, let t = allTools.first(where: { $0.matches(q) }) { m.act { launch(t) } }
+            return true
+        case 36, 76:
+            if !m.picked.isEmpty { let c = m.pickedClips; m.picked = []; m.act { pasteMany(c) } }
+            else if let sel = m.selected { m.onPick(sel, shift) }
+            return true
+        case 53:
+            if m.previewing { m.previewing = false } else if !m.picked.isEmpty { m.picked = [] } else { hide() }
+            return true
+        case 49 where m.query.isEmpty && !cmd:
+            m.previewing.toggle(); return true
+        default: break
+        }
+        guard cmd else { return false }
+        switch chars {
+        case ",": openSettings(); return true
+        case "y": m.previewing.toggle(); return true
+        case "z": store.undoDelete(); return true
+        case "p": if let sel = m.selected { store.togglePin(sel.id) }; return true
+        case "t": if let sel = m.selected { m.startNaming(.clipTitle(sel.id), initial: sel.title ?? "") }; return true
+        default:
+            if e.keyCode == 51 {
+                store.deleteByUser(m.picked.isEmpty ? (m.selected.map { [$0] } ?? []) : m.pickedClips)
+                m.picked = []
+                return true
+            }
+            return false
+        }
+    }
+
+    func handleShortcutKey(_ e: NSEvent, cmd: Bool, chars: String) -> Bool {
+        let m = model, items = m.toolItems
+        let sel = items.indices.contains(m.selection) ? items[m.selection] : nil
+        if let n = Int(chars), (1...9).contains(n), !cmd, m.query.isEmpty {
+            if items.indices.contains(n - 1) { m.act { launch(items[n - 1]) } }
+            return true
+        }
+        switch e.keyCode {
+        case 124, 125: m.selection = min(m.selection + 1, max(items.count - 1, 0)); return true
+        case 123, 126: m.selection = max(m.selection - 1, 0); return true
+        case 36, 76: if let sel { m.act { launch(sel) } }; return true
+        case 53: if !m.query.isEmpty { m.query = "" } else { hide() }; return true
+        case 51 where cmd && m.query.isEmpty: if let sel { ToolStore.shared.removeShortcut(sel.id) }; return true
+        default: break
+        }
+        if cmd, chars == "," { openSettings(); return true }
+        return false
+    }
+
+    func resize(preview: Bool) {
+        guard panel != nil else { return }
+        var f = panel.frame
+        let h = shelfSize.height + (preview ? previewHeight : 0)
+        f.origin.y = f.maxY - h
+        f.size.height = h
+        panel.setFrame(f, display: true)
+    }
+
+    @objc func show() { show(mode: .clips) }
+
+    func show(mode: ShelfMode) {
+        dropSession = false
+        model.mode = mode
+        model.query = ""
+        model.selection = 0
+        model.previewing = false
+        model.naming = nil
+        model.picked = []
+        model.dragging = nil
+        model.trusted = AXIsProcessTrusted()
+        onboarding.triedShortcut = true
+        panel.hasShadow = UserDefaults.standard.bool(forKey: "lightShelf")
+        placeAtTop()
+        panel.makeKeyAndOrderFront(nil)
+        model.shown = true
+    }
+
+    // A tool is being dragged in the main window: drop the shelf down (without taking focus) as a drop target,
+    // and put it away again shortly after the mouse is released.
+    func showForDrop() {
+        guard !(panel.isVisible && model.shown) || model.mode != .shortcuts else { return }
+        model.mode = .shortcuts
+        model.query = ""
+        model.selection = 0
+        model.previewing = false
+        dropSession = true
+        placeAtTop()
+        panel.orderFrontRegardless()
+        model.shown = true
+        dropWatch?.invalidate()
+        dropWatch = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] t in
+            guard NSEvent.pressedMouseButtons == 0 else { return }
+            t.invalidate()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+                guard let self, self.dropSession, !self.panel.isKeyWindow else { return }
+                self.dropSession = false
+                self.hide()
+            }
+        }
+    }
+
+    func placeAtTop() {
+        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main!
+        let f = screen.frame
+        panel.setFrame(NSRect(x: f.midX - shelfSize.width / 2, y: f.maxY - panel.frame.height, width: shelfSize.width, height: panel.frame.height), display: true)
+    }
+
+    func hide() {
+        model.shown = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { if !self.model.shown { self.model.previewing = false; self.panel.orderOut(nil) } }
+    }
+
+    func windowDidResignKey(_ n: Notification) { if !isMock, (n.object as? NSWindow) === panel { hide() } }
+
+    func windowWillClose(_ n: Notification) {
+        if (n.object as? NSWindow) === onboardingWindow { UserDefaults.standard.set(true, forKey: "onboarded") }
+    }
+
+    @objc func pickColor() {
+        if panel?.isVisible == true { hide() }
+        let s = NSColorSampler()
+        sampler = s
+        s.show { [weak self] picked in
+            self?.sampler = nil
+            guard let c = picked?.usingColorSpace(.sRGB) else { return }
+            let v: RGB = (Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
+            Store.shared.add(Clip(kind: .color, text: hex(v), app: "Color Picker", bundle: "com.apple.DigitalColorMeter"))
+            if let clip = Store.shared.clips.first { write(clip, plain: false) } // ready to ⌘V
+        }
+    }
+
+    @objc func openSettings() {
+        if panel?.isVisible == true { hide() }
+        if settingsWindow == nil {
+            let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            w.title = "Stash Settings"
+            w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            w.contentView = NSHostingView(rootView: SettingsView(showWelcome: { [weak self] in self?.showOnboarding() }))
+            w.isReleasedWhenClosed = false
+            w.center()
+            settingsWindow = w
+        }
+        NSApp.activate()
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func showOnboarding() {
+        onboarding.step = 0
+        onboarding.triedShortcut = false
+        if onboardingWindow == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 500), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+            w.titlebarAppearsTransparent = true
+            w.titleVisibility = .hidden
+            w.isMovableByWindowBackground = true
+            w.isReleasedWhenClosed = false
+            w.delegate = self
+            w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            w.contentView = NSHostingView(rootView: OnboardingView(o: onboarding))
+            w.center()
+            onboardingWindow = w
+            onboarding.finish = { [weak w] in w?.close() }
+        }
+        NSApp.activate()
+        onboardingWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func togglePause() {
+        Store.shared.paused.toggle()
+        pauseItem.state = Store.shared.paused ? .on : .off
+        statusItem.button?.appearsDisabled = Store.shared.paused // dimmed icon = not recording
+    }
+
+    @objc func showAbout() {
+        NSApp.activate()
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: NSAttributedString(string: "Clipboard history, Shortcuts and \(allTools.count) tools.\nNo accounts — everything stays on your Mac.",
+                                         attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]),
+        ])
+    }
+
+    // --mock: shows the shelf filled with sample clips (nothing is saved), prints a window id for screencapture.
+    // Env: MOCK_QUERY, MOCK_FILTER (kind), MOCK_COLLECTION, MOCK_FAVS=1, MOCK_SEL, MOCK_PREVIEW=1, MOCK_PICKED=1, MOCK_HOVER=i,
+    //      MOCK_QUEUE=1, MOCK_UNDO=1, MOCK_UNTRUSTED=1, MOCK_SETTINGS=1, MOCK_ABOUT=1, MOCK_ONBOARD=step, MOCK_SPACE=1, MOCK_NAMING=1, MOCK_MAIN=home|category:<name>|tool:<id>. Light shelf: -lightShelf YES.
+    func runMock() {
+        let env = ProcessInfo.processInfo.environment
+        let s = Store.shared
+        let img = NSImage(size: NSSize(width: 400, height: 260), flipped: false) { r in
+            NSGradient(colors: [.systemTeal, .systemBlue])!.draw(in: r, angle: 90)
+            NSColor.systemGreen.setFill()
+            NSBezierPath(ovalIn: NSRect(x: -100, y: -180, width: 600, height: 300)).fill()
+            ("INVOICE #2041" as NSString).draw(at: NSPoint(x: 30, y: 170), withAttributes: [.font: NSFont.boldSystemFont(ofSize: 36), .foregroundColor: NSColor.white])
+            ("Acme Corp · Total due $1,240.00" as NSString).draw(at: NSPoint(x: 30, y: 135), withAttributes: [.font: NSFont.systemFont(ofSize: 18), .foregroundColor: NSColor.white])
+            return true
+        }
+        let png = NSBitmapImageRep(data: img.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+        try? png.write(to: s.imagesDir.appendingPathComponent("mock.png"))
+        let ago = { (m: Double) in Date().addingTimeInterval(-m * 60) }
+        let cwd = FileManager.default.currentDirectoryPath
+        s.collections = ["Prompts", "Brand"]
+        s.collectionColors = ["Prompts": "#7B61FF", "Brand": "#FF9F1C"]
+        s.clips = [
+            Clip(date: ago(0.2), kind: .text, text: "Thanks for reaching out! I'll get back to you by Friday with the updated proposal.", app: "Mail", bundle: "com.apple.mail", rich: "x.rtf"),
+            Clip(date: ago(3), kind: .link, text: "https://developer.apple.com/documentation/vision", app: "Safari", bundle: "com.apple.Safari"),
+            Clip(date: ago(8), kind: .color, text: "#FF5A5F", app: "Freeform", bundle: "com.apple.freeform", pinned: true, collection: "Brand", pinOrder: 1, title: "Primary"),
+            Clip(date: ago(15), kind: .image, image: "mock.png", app: "Preview", bundle: "com.apple.Preview", ocr: "INVOICE #2041 Acme Corp total due $1,240.00"),
+            Clip(date: ago(22), kind: .text, text: "{\"user\":{\"id\":42,\"name\":\"Ada\",\"roles\":[\"admin\",\"editor\"]},\"active\":true}", app: "Terminal", bundle: "com.apple.Terminal", pinned: true, pinOrder: 0, title: "Test user JSON"),
+            Clip(date: ago(40), kind: .file, text: "\(cwd)/main.swift\n\(cwd)/build.sh", app: "Finder", bundle: "com.apple.finder"),
+            Clip(date: ago(65), kind: .text, text: "You are a senior editor. Rewrite the following text to be clear and concise, keeping the author's voice:", app: "Notes", bundle: "com.apple.Notes", pinned: true, collection: "Prompts", pinOrder: 2, title: "Editor prompt"),
+            Clip(date: ago(90), kind: .text, text: "Summarize this meeting transcript into decisions, owners and deadlines as a bulleted list.", app: "Notes", bundle: "com.apple.Notes", collection: "Prompts"),
+            Clip(date: ago(180), kind: .color, text: "#2E86DE", app: "Freeform", bundle: "com.apple.freeform", collection: "Brand"),
+            Clip(date: ago(1500), kind: .link, text: "https://github.com/apple/swift", app: "Safari", bundle: "com.apple.Safari"),
+        ]
+        if let r = env["MOCK_MAIN"] {
+            let parts = r.split(separator: ":").map(String.init)
+            let route: Route = parts[0] == "category" ? .category(ToolCategory.allCases.first { $0.rawValue.lowercased() == parts[1] } ?? .docs)
+                : parts[0] == "tool" ? .tool(parts[1]) : .home
+            MainWindowController.shared.show(route)
+            if let q = env["MOCK_MAIN_SEARCH"] { MainModel.shared.search = q }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { print(MainWindowController.shared.window!.windowNumber); fflush(stdout) }
+            return
+        }
+        if let step = env["MOCK_ONBOARD"].flatMap(Int.init) {
+            showOnboarding()
+            onboarding.step = step
+            onboarding.triedShortcut = env["MOCK_TRIED"] != nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { print(self.onboardingWindow!.windowNumber); fflush(stdout) }
+            return
+        }
+        if env["MOCK_ABOUT"] != nil {
+            showAbout()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { print(NSApp.windows.first { $0.isVisible }!.windowNumber); fflush(stdout) }
+            return
+        }
+        if env["MOCK_SETTINGS"] != nil {
+            openSettings()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { print(self.settingsWindow!.windowNumber); fflush(stdout) }
+            return
+        }
+        setupPanel()
+        model.query = env["MOCK_QUERY"] ?? ""
+        model.filter = env["MOCK_FILTER"].flatMap(Kind.init(rawValue:))
+        model.collection = env["MOCK_COLLECTION"]
+        model.pinnedOnly = env["MOCK_FAVS"] != nil
+        model.selection = Int(env["MOCK_SEL"] ?? "0") ?? 0
+        model.trusted = env["MOCK_UNTRUSTED"] == nil
+        model.forceHover = env["MOCK_HOVER"].flatMap(Int.init)
+        if env["MOCK_PICKED"] != nil { model.picked = [s.clips[0].id, s.clips[4].id, s.clips[1].id] }
+        if env["MOCK_QUEUE"] != nil { PasteQueue.shared.items = Array(s.clips.prefix(3)); PasteQueue.shared.active = true }
+        if env["MOCK_UNDO"] != nil { s.undoAvailable = true }
+        if env["MOCK_NAMING"] != nil { model.startNaming(.newCollection(nil)) }
+        if env["MOCK_MODE"] == "shortcuts" { model.mode = .shortcuts; model.query = env["MOCK_QUERY"] ?? "" }
+        placeAtTop()
+        panel.hasShadow = UserDefaults.standard.bool(forKey: "lightShelf")
+        panel.makeKeyAndOrderFront(nil)
+        model.shown = true
+        model.previewing = env["MOCK_PREVIEW"] != nil
+        // MOCK_SPACE: press Space after the shelf is already on screen, like a real user.
+        if env["MOCK_SPACE"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.model.previewing.toggle() } }
+        NSApp.activate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { print(self.panel.windowNumber); fflush(stdout) }
+    }
+}

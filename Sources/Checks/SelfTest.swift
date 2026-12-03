@@ -1,0 +1,140 @@
+// `Stash --selftest`: fast logic checks run on every build (in a temp folder; never touches real data).
+import AppKit
+import SwiftUI
+import Combine
+import Carbon.HIToolbox
+import Vision
+import CryptoKit
+import ServiceManagement
+import UniformTypeIdentifiers
+import SQLite3
+
+func runSelfTest() {
+    precondition(classify("#fff") == .color && classify("#1a2b3c") == .color && classify("rgb(1, 2, 3)") == .color)
+    precondition(classify("https://example.com/a?b=1") == .link && classify("see https://x.com") == .text)
+    precondition(classify("#hashtag") == .text && classify("hello\nworld") == .text)
+    precondition(rgb("#FF5A5F")! == (255, 90, 95) && rgb("#fff")! == (255, 255, 255) && rgb("rgb(1, 2, 3)")! == (1, 2, 3))
+    precondition(rgb("hsl(0, 100%, 50%)")! == (255, 0, 0) && hex(rgbFromHSL(hsl((46, 134, 222)).h, hsl((46, 134, 222)).s, hsl((46, 134, 222)).l)) == "#2E86DE")
+    let color = Dictionary(uniqueKeysWithValues: transforms(Clip(kind: .color, text: "#ff5a5f")).map { ($0.title, $0.result) })
+    precondition(color["Convert to RGB"] == "rgb(255, 90, 95)" && color["Convert to Hex"] == "#FF5A5F" && color["Convert to HSL"] == "hsl(358, 100%, 68%)")
+    let t = Dictionary(uniqueKeysWithValues: transforms(Clip(kind: .text, text: "{\"a\": [1, 2]}")).map { ($0.title, $0.result) })
+    precondition(t["Minify JSON"] == "{\"a\":[1,2]}" && t["Format JSON"]!.contains("\n"))
+    precondition(transforms(Clip(kind: .text, text: "not json"))
+        .allSatisfy { !$0.title.contains("JSON") && $0.title != "Base64 Decode" && $0.title != "Trim Whitespace" })
+
+    let t0 = Date()
+    precondition(ago(t0.addingTimeInterval(-5), now: t0) == "now" && ago(t0.addingTimeInterval(-8 * 60), now: t0) == "8m"
+        && ago(t0.addingTimeInterval(-2 * 3600), now: t0) == "2h" && ago(t0.addingTimeInterval(-3 * 86400), now: t0) == "3d")
+
+    // search filters
+    let now = Date()
+    let q = Query("app:saf type:links invoice >1d", now: now)
+    precondition(q.app == "saf" && q.kind == .link && q.words == ["invoice"] && q.before == now.addingTimeInterval(-86400) && q.after == nil)
+    let old = Clip(date: now.addingTimeInterval(-3 * 86400), kind: .link, text: "https://x.com/invoice", app: "Safari")
+    precondition(q.matches(old) && !q.matches(Clip(date: now, kind: .link, text: "https://x.com/invoice", app: "Safari")))
+    precondition(Query("today").matches(Clip(date: now, kind: .text, text: "a")) && !Query("is:fav").matches(Clip(kind: .text, text: "a")))
+    precondition(Query("in:pro").matches(Clip(kind: .text, text: "a", collection: "Prompts")) && Query("<2h").after != nil)
+
+    // storage
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("stash-selftest-\(UUID().uuidString).sqlite").path
+    let db = DB(path: tmp)!
+    let a = Clip(kind: .text, text: "alpha", title: "A"), b = Clip(date: now.addingTimeInterval(10), kind: .text, text: "beta")
+    db.save([a, b]); db.delete([b.id])
+    let loaded = db.load()
+    precondition(loaded.count == 1 && loaded[0].text == "alpha" && loaded[0].title == "A")
+    for f in [tmp, tmp + "-wal", tmp + "-shm"] { try? FileManager.default.removeItem(atPath: f) }
+
+    // store: runs in its own temp folder, so real history and settings are never touched
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("stash-selftest-\(UUID().uuidString)")
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    setenv("STASH_DIR", dir.path, 1)
+    registerDefaults()
+    let s = Store.shared
+    precondition(s.dir.standardizedFileURL.path == dir.standardizedFileURL.path && s.clips.isEmpty)
+    s.add(Clip(kind: .text, text: "one")); s.add(Clip(kind: .text, text: "two")); s.add(Clip(kind: .text, text: "three"))
+    precondition(s.clips.map(\.text) == ["three", "two", "one"])
+    s.togglePin(s.clips[2].id)
+    s.add(Clip(kind: .text, text: "one")) // copying again moves it to the front and keeps it a favorite
+    precondition(s.clips.map(\.text) == ["one", "three", "two"] && s.clips[0].pinned)
+    s.togglePin(s.clips[1].id)
+    let favs = { s.clips.filter(\.pinned).sorted(by: favOrder).map(\.text) }
+    precondition(favs() == ["one", "three"])
+    s.movePinned(s.clips[1].id, to: s.clips[0].id)
+    precondition(favs() == ["three", "one"])
+    let before = s.clips.map(\.text)
+    s.deleteByUser([s.clips[1]])
+    precondition(s.clips.count == 2 && s.undoAvailable)
+    s.undoDelete()
+    precondition(s.clips.map(\.text) == before && !s.undoAvailable)
+    precondition(s.addCollection("  Work ") == "Work" && s.collections == ["Work"] && s.collectionColors["Work"] != nil)
+    s.update(s.clips[2].id) { $0.collection = "Work" }
+    s.renameCollection("Work", to: "Jobs")
+    precondition(s.collections == ["Jobs"] && s.clips[2].collection == "Jobs" && s.collectionColors["Jobs"] != nil)
+    _ = s.addCollection("Home"); s.moveCollection("Home", by: -1)
+    precondition(s.collections == ["Home", "Jobs"])
+    s.deleteCollection("Jobs")
+    precondition(s.collections == ["Home"] && s.clips.allSatisfy { $0.collection == nil })
+    s.update(s.clips[0].id) { $0.title = "Greeting" }
+    precondition(Query("greeting").matches(s.clips[0]))
+    // deleted image files stay until the undo window closes, then go
+    let blob = s.saveBlob(Data([1, 2, 3]), "png")
+    s.add(Clip(kind: .image, image: blob))
+    let blobPath = s.imagesDir.appendingPathComponent(blob).path
+    s.deleteByUser([s.clips[0]])
+    precondition(FileManager.default.fileExists(atPath: blobPath))
+    s.purgeTrash()
+    precondition(!FileManager.default.fileExists(atPath: blobPath))
+    // everything above made it to disk
+    let row = { (c: Clip) in "\(c.id)|\(c.title ?? "")|\(c.pinned)|\(c.pinOrder ?? -1)|\(c.collection ?? "")" }
+    let onDisk = DB(path: dir.appendingPathComponent("clips.sqlite").path)!.load()
+    precondition(Set(onDisk.map(row)) == Set(s.clips.map(row)) && onDisk.count == 3)
+    try? FileManager.default.removeItem(at: dir)
+
+    // image tools
+    let img = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 200, pixelsHigh: 100, bitsPerSample: 8, samplesPerPixel: 4,
+                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    let half = NSBitmapImageRep(data: scaledPNG(img.representation(using: .png, properties: [:])!, factor: 0.5)!)!
+    precondition(half.pixelsWide == 100 && half.pixelsHigh == 50)
+    precondition(img.representation(using: .jpeg, properties: [.compressionFactor: 0.85]).flatMap(NSBitmapImageRep.init(data:)) != nil)
+    // tools
+    precondition(Set(allTools.map(\.id)).count == allTools.count && allTools.count == 47)
+    // Screen + Camera layout: the camera stays inside the video, side by side splits the width
+    var lay = CamLayout(); let cv = CGSize(width: 1920, height: 1200)
+    lay.center = CGPoint(x: 1.2, y: -0.3)
+    precondition(CGRect(origin: .zero, size: cv).contains(lay.cameraRect(in: cv)) && lay.cameraRect(in: cv).width == 1920 * 0.22)
+    lay.style = .side; lay.split = 0.3; lay.cameraLeft = true
+    precondition(lay.cameraRect(in: cv).maxX < 1920 * 0.3 && lay.screenRect(in: cv, screenAspect: 1.6).minX >= 1920 * 0.3 - 1)
+    precondition(ToolStore().favorites.allSatisfy { tool($0) != nil })
+    let ts = ToolStore()
+    ts.favorites = []
+    ts.addShortcut("json"); ts.addShortcut("hash"); ts.addShortcut("zip", at: 0); ts.addShortcut("not-a-tool")
+    precondition(ts.favorites == ["zip", "json", "hash"])
+    ts.moveShortcut("hash", before: "zip")
+    precondition(ts.favorites == ["hash", "zip", "json"])
+    ts.addShortcut("json", at: 0) // re-adding moves it, never duplicates
+    precondition(ts.favorites == ["json", "hash", "zip"])
+    ts.removeShortcut("hash")
+    precondition(ts.favorites == ["json", "zip"])
+    precondition(cleanLink("https://x.com/a?utm_source=n&id=7&fbclid=abc") == "https://x.com/a?id=7")
+    precondition(cleanLink("https://www.google.com/url?q=https://site.com/p?utm_medium=x&sa=D") == "https://site.com/p")
+    precondition(cleanLinks(in: "see https://a.com/?gclid=1 now") == "see https://a.com/ now")
+    let csv = "name,note\nAda,\"hi, there\"\nBob,\"say \"\"yo\"\"\""
+    precondition(parseCSV(csv) == [["name", "note"], ["Ada", "hi, there"], ["Bob", "say \"yo\""]])
+    precondition(jsonToCSV(csvToJSON(csv, delimiter: ",", typed: false), delimiter: ",") == csv)
+    precondition(csvToJSON("a,b\n1,x", delimiter: ",", typed: true).contains("\"a\": 1"))
+    precondition(parseRanges("1-3, 6, 9-", pageCount: 10) == [0, 1, 2, 5, 8, 9] && parseRanges("5-2, x", pageCount: 9).isEmpty)
+    let html = markdownToHTML("# Title\n\nSome **bold** and `code`.\n\n- one\n- two")
+    precondition(html.contains("<h1>Title</h1>") && html.contains("<strong>bold</strong>") && html.contains("<code>code</code>") && html.contains("<li>two</li>"))
+    let pw = makePassword(length: 24, upper: true, digits: true, symbols: true)
+    precondition(pw.count == 24 && pw.contains { $0.isUppercase } && pw.contains { $0.isNumber } && pw.contains { "!@#$%^&*-_=+?".contains($0) })
+    precondition(makePassphrase(words: 5).split(separator: "-").count == 5)
+    precondition(wifiEscape("My;Net\\") == "My\\;Net\\\\")
+    precondition(formatJSON("{\"b\":1,\"a\":[1,2]}", pretty: false, sorted: true) == "{\"a\":[1,2],\"b\":1}" && formatJSON("{oops", pretty: true, sorted: false).hasPrefix("⚠️"))
+    precondition(parseDate("1700000000")!.timeIntervalSince1970 == 1_700_000_000 && parseDate("1700000000000")!.timeIntervalSince1970 == 1_700_000_000)
+    precondition(parseDate("2026-12-02T10:00:00Z") != nil && parseDate("not a date at all") == nil)
+    let rotated = transformed(img.cgImage!, 1)!
+    precondition(rotated.width == 100 && rotated.height == 200)
+    precondition(bucket(for: URL(fileURLWithPath: "/x/a.HEIC")) == "Images" && bucket(for: URL(fileURLWithPath: "/x/a.dmg")) == "Installers" && bucket(for: URL(fileURLWithPath: "/x/a.zzz")) == "Other")
+    print("selftest ok")
+    exit(0)
+}

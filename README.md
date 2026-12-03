@@ -1,0 +1,99 @@
+<img src="docs/screenshots/icon.png" width="96" align="right" alt="Stash icon">
+
+# Stash
+
+Clipboard history, a Shortcuts shelf and a toolbox of 47 tools for macOS — all local. No accounts, no uploads; nothing leaves your Mac (the one exception is the Network Speed Test, which uses Apple's built-in `networkQuality`).
+
+![The shelf in Clipboard mode](docs/screenshots/shelf-clipboard.png)
+
+## Download
+
+**[⬇ Download Stash.dmg](https://github.com/srikarnadella/Stash/releases/latest/download/Stash.dmg)** — macOS 15 or later, Apple Silicon and Intel.
+
+1. Open `Stash.dmg` and drag **Stash** onto **Applications**.
+2. Open Stash from Applications. macOS will say it can't verify the app (it isn't notarized by Apple). Click **Done**, then open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to Stash and confirm. You only do this once.
+3. When Stash asks, turn on **Accessibility** for it so it can paste for you.
+4. Press **⌃⌘V** to open your clipboard history.
+
+## What it does
+
+**The shelf** drops down from the top of the screen.
+
+| Shortcut | Opens |
+|---|---|
+| ⌃⌘V | **Clipboard** — everything you've copied: text, links, images (searchable by the text inside them), files, colors |
+| ⌃⌘B | **Shortcuts** — your chosen tools as tiles; 1–9 runs one |
+| Tab | switches between the two |
+| ⌃⌘1…⌃⌘0 | pastes a recent clip without opening anything |
+
+Clipboard extras: search filters (`app:safari type:image today >1w`), favorites and colored collections, titles, ⌘-click multi-paste, a paste queue, Quick Look (Space), text/color/image transforms, undo delete (⌘Z). Copies that password managers mark as secret are never saved.
+
+![The shelf in Shortcuts mode](docs/screenshots/shelf-shortcuts.png)
+
+**The main window** (menu-bar icon → Open Stash, or open the app from Spotlight/Finder) holds every tool. Drag any tool onto the shelf to add it to Shortcuts. Every tool is also searchable in Spotlight (⌘Space → "compress pdf").
+
+![Main window](docs/screenshots/main-home.png)
+
+| Category | Tools |
+|---|---|
+| Video | Download Video, Record Screen, Screen + Camera, Video to GIF, Compress Video |
+| Audio | Record Audio, Extract Audio, Convert Audio |
+| Images | Screenshot, Convert, Compress, Rotate & Flip, Remove Metadata, Color Picker |
+| Docs | PDF ↔ Word, Merge, Organize, Extract/Delete Pages, Split, PDF to Images, Markdown to PDF, PowerPoint to PDF, Sign, Compress PDF |
+| Files | Find Duplicates, Zip & Unzip, Organize Downloads |
+| Mac | Network/Disk Speed Test, Display Control, Clipboard History, Battery Health, Clean Keyboard, Fix "App Is Damaged", Storage Explorer, Stay Awake, Wi-Fi QR Code, Uninstall App, Eject Disks |
+| Developer | JSON Formatter, Clean Links, Password Generator, Time Converter, CSV ↔ JSON, Hash Generator |
+
+![Screen + Camera tool](docs/screenshots/tool-screen-camera.png)
+
+## Build and install
+
+Requires macOS 15+ and the Xcode command-line tools (`xcode-select --install`). No other dependencies.
+
+```sh
+./build.sh            # builds build/Stash.app and runs the self-test
+./build.sh install    # also replaces /Applications/Stash.app and relaunches it
+./build.sh dmg        # builds a universal app and packages build/Stash.dmg for sharing
+```
+
+On first launch, grant **Accessibility** (System Settings → Privacy & Security) so Stash can paste for you. Some tools ask for more when first used: Screen Recording, Camera, Microphone, Location (for the Wi-Fi network name), and control of Keynote.
+
+Optional: `brew install yt-dlp` lets Download Video handle YouTube and similar sites (direct video links work without it).
+
+### Signing
+
+`build.sh` signs with a local self-signed certificate named **Clipshelf Local Signing** if it's in your keychain, so macOS keeps the Accessibility permission across rebuilds. Without it the build is ad-hoc signed and the permission has to be re-granted after every build.
+
+## Checks
+
+| Command | What it checks |
+|---|---|
+| `build/Stash.app/Contents/MacOS/Stash --selftest` | Logic: clip storage, search filters, colors, text transforms, Shortcuts list, layouts (runs on every build) |
+| `… --toolcheck` | Real file pipelines on generated samples: image/PDF/Word/Markdown/audio/video/GIF/zip conversions and the Screen + Camera compositor |
+| `… --spotlightcheck` | Tools are indexed and findable in Spotlight |
+| `… --mock` | Sample data for screenshots (`MOCK_MAIN=home`, `MOCK_MODE=shortcuts`, …; see `runMock` in `AppDelegate.swift`). Nothing is saved |
+
+All checks work in temp folders and never touch your real history or settings.
+
+## Project layout
+
+```
+Sources/
+  main.swift          entry point
+  App/                app delegate, menus, settings, onboarding, Spotlight
+  Clipboard/          clip model, SQLite store, clipboard watcher, pasting, hotkeys
+  Shelf/              the shelf UI and Shortcuts mode
+  Tools/              tool kit (shared UI), main window, and the tools by category
+  Checks/             --selftest and --toolcheck
+Design/icon.swift     draws the app icon (build.sh turns it into AppIcon.icns)
+docs/screenshots/     images for this README
+build/                build output (not checked in)
+```
+
+## Where data lives
+
+- Clips: `~/Library/Application Support/Stash/` (`clips.sqlite` plus an `images/` folder)
+- Settings: the `local.clipshelf` defaults domain
+- Tool results: `~/Downloads`
+
+The app was called **Clipshelf** before; the bundle ID (`local.clipshelf`) and the signing certificate keep that name on purpose, because macOS ties permissions, settings and the login item to them. An old `Application Support/Clipshelf` folder is moved to `Stash` automatically on first launch.
