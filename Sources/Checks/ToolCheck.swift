@@ -81,6 +81,21 @@ func runToolCheck() {
             try renderPDF(t, to: mdPDF)
         }
         check(PDFDocument(url: mdPDF)?.string?.contains("Title") == true, "Markdown → PDF")
+        let md = { (u: URL) in try String(contentsOf: try wait { try await convertToMarkdown(u) }, encoding: .utf8) }
+        let back = try md(mdPDF)
+        check(back.contains("# Title") && back.contains("- a\n- b") && back.contains("Some bold text."), "PDF → Markdown (round trip: \(back.debugDescription.prefix(80)))")
+        let doc = tmp.appendingPathComponent("note.doc")
+        try MainActor.assumeIsolated {
+            let t = NSMutableAttributedString(string: "Plain and ", attributes: [.font: NSFont.systemFont(ofSize: 12)])
+            t.append(NSAttributedString(string: "bold", attributes: [.font: NSFont.boldSystemFont(ofSize: 12)]))
+            try t.data(from: NSRange(location: 0, length: t.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.docFormat]).write(to: doc)
+        }
+        let docMD = try md(doc)
+        check(docMD.contains("Plain and **bold**"), "Word (.doc) → Markdown (\(docMD.debugDescription.prefix(60)))")
+        let sheet = tmp.appendingPathComponent("data.csv")
+        try "name,qty\n".write(to: sheet, atomically: true, encoding: .utf8)
+        let refused = (try? md(sheet)) == nil
+        check(refused, "other file types are refused")
         let compressed = try save(try loadPDF(pdf), as: "small", options: [.saveImagesAsJPEGOption: true, .optimizeImagesForScreenOption: true])
         check(PDFDocument(url: compressed) != nil, "compress PDF")
 

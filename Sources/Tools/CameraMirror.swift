@@ -1,5 +1,6 @@
 // Camera Mirror: a quick look at yourself before a call. A rounded, mirrored camera preview drops down from the
-// notch; drag it anywhere, close it with ✕ or by running the shortcut again. The camera is off whenever it's closed.
+// notch; drag it anywhere, close it with Esc, Space, ✕ or by running the shortcut again. The camera is off whenever
+// it's closed.
 import AppKit
 import AVFoundation
 import SwiftUI
@@ -8,6 +9,7 @@ final class CameraMirror: ObservableObject {
     static let shared = CameraMirror()
     @Published private(set) var on = false
     private var panel: NSPanel?
+    private var keys: Any?
     private var session: AVCaptureSession?
     private let size = CGSize(width: 360, height: 240)
 
@@ -38,6 +40,8 @@ final class CameraMirror: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async { s?.stopRunning() }
         panel?.orderOut(nil)
         panel = nil
+        if let k = keys { NSEvent.removeMonitor(k) }
+        keys = nil
     }
 
     private func show(_ s: AVCaptureSession) {
@@ -63,7 +67,7 @@ final class CameraMirror: ObservableObject {
         // Hang it just under the notch on the screen the mouse is on.
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main!
         let top = screen.frame.maxY - max(screen.safeAreaInsets.top, NSStatusBar.system.thickness) - 10
-        let p = NSPanel(contentRect: NSRect(x: screen.frame.midX - size.width / 2, y: top - size.height, width: size.width, height: size.height),
+        let p = KeyPanel(contentRect: NSRect(x: screen.frame.midX - size.width / 2, y: top - size.height, width: size.width, height: size.height),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false
         p.backgroundColor = .clear
@@ -73,9 +77,14 @@ final class CameraMirror: ObservableObject {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.contentView = root
         p.alphaValue = 0
-        p.orderFrontRegardless()
+        p.makeKeyAndOrderFront(nil) // takes the keyboard without bringing Stash to the front, so Esc and Space reach it
         NSAnimationContext.runAnimationGroup { $0.duration = 0.2; p.animator().alphaValue = 1 }
         panel = p
+        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard e.window === self?.panel, [53, 49].contains(e.keyCode) else { return e } // Esc, Space
+            self?.close()
+            return nil
+        }
         on = true
     }
 }
@@ -87,7 +96,7 @@ private struct MirrorChrome: View {
             Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
                 .frame(width: 24, height: 24).background(.black.opacity(0.5), in: Circle())
         }
-        .buttonStyle(.plain).help("Close the mirror")
+        .buttonStyle(.plain).help("Close the mirror (Esc or Space)")
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
@@ -112,3 +121,6 @@ struct CameraMirrorTool: View {
         }
     }
 }
+
+// Borderless panels can't take the keyboard unless they say so.
+private final class KeyPanel: NSPanel { override var canBecomeKey: Bool { true } }

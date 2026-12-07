@@ -18,6 +18,8 @@ let fileTools: [Tool] = [
          keywords: "archive compress extract unzip", view: { AnyView(ZipTool()) }),
     Tool(id: "organize-downloads", name: "Organize Downloads", category: .files, symbol: "tray.full", summary: "Sort Downloads into tidy folders",
          keywords: "clean tidy sort downloads folders", view: { AnyView(OrganizeDownloadsTool()) }),
+    Tool(id: "file-tray", name: "File Tray", category: .files, symbol: "tray.and.arrow.down.fill", summary: "Park files in the notch, then drag them out or AirDrop them",
+         keywords: "shelf dropzone airdrop notch hold drag later", quick: { Notch.shared.openPinned() }, view: { AnyView(FileTrayTool()) }),
 ]
 
 let macTools: [Tool] = [

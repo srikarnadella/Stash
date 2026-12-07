@@ -46,8 +46,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleExecutable</key><string>Stash</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>3.1</string>
-  <key>CFBundleVersion</key><string>6</string>
+  <key>CFBundleShortVersionString</key><string>3.2</string>
+  <key>CFBundleVersion</key><string>7</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
   <key>NSCameraUsageDescription</key><string>Stash uses the camera only for Screen + Camera recordings, and only while that tool is open or recording.</string>
@@ -61,7 +61,24 @@ EOF
 
 # Sign with the local "Clipshelf Local Signing" certificate if it exists, so macOS keeps the Accessibility
 # permission across rebuilds. Falls back to ad-hoc signing (permission must be re-granted after each build).
-if security find-identity -v -p codesigning | grep -q "Clipshelf Local Signing"; then
+# A dmg build signs with a Developer ID instead, when there is one, so it can be notarized (see below).
+DEVID=$(security find-identity -v -p codesigning | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')
+if [ "$1" = "dmg" ] && [ -n "$DEVID" ]; then
+  # Notarization requires the hardened runtime; these entitlements keep camera, mic, calendar, location and
+  # AppleScript (Keynote, Finder, Music, Spotify) working under it.
+  cat > $OUT/Stash.entitlements <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>com.apple.security.device.camera</key><true/>
+  <key>com.apple.security.device.audio-input</key><true/>
+  <key>com.apple.security.personal-information.calendars</key><true/>
+  <key>com.apple.security.personal-information.location</key><true/>
+  <key>com.apple.security.automation.apple-events</key><true/>
+</dict></plist>
+XML
+  codesign --force --options runtime --timestamp --entitlements $OUT/Stash.entitlements -s "$DEVID" "$APP"
+elif security find-identity -v -p codesigning | grep -q "Clipshelf Local Signing"; then
   codesign --force -s "Clipshelf Local Signing" "$APP"
 else
   echo "note: no 'Clipshelf Local Signing' certificate; ad-hoc signing (Accessibility must be re-granted after each build)"
@@ -71,12 +88,12 @@ fi
 echo "Built $APP"
 
 if [ "$1" = "dmg" ]; then
-  # Drag-to-Applications disk image. Not notarized (needs a paid Apple Developer ID), so the
-  # first launch on someone else's Mac is blocked once; the note in the image says how to allow it.
+  # Drag-to-Applications disk image. Notarized when there's a Developer ID; without one, the first launch on
+  # someone else's Mac is blocked once and the note in the image says how to allow it.
   STAGE=$OUT/dmg && rm -rf $STAGE $OUT/Stash.dmg && mkdir $STAGE
   cp -R "$APP" $STAGE/
   ln -s /Applications $STAGE/Applications
-  cat > "$STAGE/If macOS blocks Stash.txt" <<'TXT'
+  [ -z "$DEVID" ] && cat > "$STAGE/If macOS blocks Stash.txt" <<'TXT'
 1. Drag Stash onto the Applications folder.
 2. Open Stash from Applications. If macOS says it can't be opened or can't check it for malware:
    open System Settings > Privacy & Security, scroll down, click "Open Anyway" next to Stash, and confirm.
@@ -84,6 +101,13 @@ if [ "$1" = "dmg" ]; then
 TXT
   hdiutil create -volname Stash -srcfolder $STAGE -fs HFS+ -format UDZO -ov $OUT/Stash.dmg >/dev/null
   rm -rf $STAGE
+  if [ -n "$DEVID" ]; then
+    # One-time setup: xcrun notarytool store-credentials stash-notary --apple-id <you> --team-id <team>
+    codesign --force --timestamp -s "$DEVID" $OUT/Stash.dmg
+    xcrun notarytool submit $OUT/Stash.dmg --keychain-profile stash-notary --wait
+    xcrun stapler staple $OUT/Stash.dmg
+    spctl -a -t open --context context:primary-signature -v $OUT/Stash.dmg
+  fi
   echo "Packaged $OUT/Stash.dmg"
 fi
 

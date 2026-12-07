@@ -434,7 +434,8 @@ struct FileDrop: View {
     }
 
     var typesLabel: String {
-        types.compactMap { $0.preferredFilenameExtension?.uppercased() ?? $0.localizedDescription }.prefix(6).joined(separator: ", ")
+        if types.contains(.item) { return "" } // the prompt says what fits
+        return types.compactMap { $0.preferredFilenameExtension?.uppercased() ?? $0.localizedDescription }.prefix(6).joined(separator: ", ")
     }
 
     func accepts(_ url: URL) -> Bool {
@@ -552,12 +553,17 @@ struct FileTool<Options: View>: View {
                     let before = try await offMain { inputs.map(fileSize).reduce(0, +) }
                     for o in outs { results.append(FileResult(output: o, before: outs.count == 1 ? before : 0, after: try await offMain { fileSize(o) })) }
                 } else if let each {
+                    // One file that can't be done doesn't stop the rest; each problem is listed.
+                    var problems: [String] = []
                     for (i, f) in inputs.enumerated() {
-                        let out = try await each(f)
-                        let (b, a) = try await offMain { (fileSize(f), fileSize(out)) }
-                        results.append(FileResult(output: out, before: out == f ? 0 : b, after: a))
+                        do {
+                            let out = try await each(f)
+                            let (b, a) = try await offMain { (fileSize(f), fileSize(out)) }
+                            results.append(FileResult(output: out, before: out == f ? 0 : b, after: a))
+                        } catch { problems.append(error.localizedDescription) }
                         progress = Double(i + 1) / Double(inputs.count)
                     }
+                    if !problems.isEmpty { self.error = problems.joined(separator: "\n") }
                 }
                 if savings { ToolStore.shared.recordSaved(results.map { max(0, $0.before - $0.after) }.reduce(0, +)) }
             } catch {

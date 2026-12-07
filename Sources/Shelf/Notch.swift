@@ -69,6 +69,22 @@ final class NotchModel: ObservableObject {
         }
     }
 
+    // A Finder window to pick files (several at once) for the tray. Files stay where they are on disk.
+    func chooseFiles() {
+        DispatchQueue.main.async { // after the click that asked for it has finished
+            let p = NSOpenPanel()
+            p.allowsMultipleSelection = true
+            p.canChooseFiles = true
+            p.canChooseDirectories = true
+            p.prompt = "Add to Tray"
+            p.message = "Pick files to keep in reach. ⌘-click or Shift-click to choose several."
+            NSApp.activate()
+            guard p.runModal() == .OK else { return }
+            for u in p.urls where !self.tray.contains(u) { self.tray.append(u) }
+            toast("\(p.urls.count) file\(p.urls.count == 1 ? "" : "s") in the tray", symbol: "tray.and.arrow.down.fill")
+        }
+    }
+
     func airDrop() {
         NSApp.activate()
         NSSharingService(named: .sendViaAirDrop)?.perform(withItems: tray)
@@ -157,6 +173,7 @@ final class Notch {
     private var notchWidth: CGFloat = 190, barHeight: CGFloat = 32
     private var pressedInside = false
     private var pendingOpen: DispatchWorkItem?
+    private var pinned = false // opened by the File Tray tool or the menu: stays until you've visited it and left, or click elsewhere
     static let openWidth: CGFloat = 680
     static func openHeight(_ bar: CGFloat) -> CGFloat { bar + 150 }
 
@@ -175,7 +192,7 @@ final class Notch {
         guard !isMock else { return }
         NotchModel.shared.startWatching()
         NotchModel.shared.loadNextEvent()
-        NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseUp]) { [weak self] e in self?.track(e) }
+        NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseDown, .leftMouseUp]) { [weak self] e in self?.track(e) }
         NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseDown, .leftMouseUp]) { [weak self] e in self?.track(e); return e }
     }
 
@@ -185,7 +202,7 @@ final class Notch {
         if let l = s.auxiliaryTopLeftArea, let r = s.auxiliaryTopRightArea { notchWidth = r.minX - l.maxX; barHeight = s.safeAreaInsets.top }
         let w = Notch.openWidth, h = Notch.openHeight(barHeight)
         panel.setFrame(NSRect(x: s.frame.midX - w / 2, y: s.frame.maxY - h, width: w, height: h), display: true)
-        hot = NSRect(x: s.frame.midX - notchWidth / 2 - 20, y: s.frame.maxY - barHeight, width: notchWidth + 40, height: barHeight)
+        hot = NSRect(x: s.frame.midX - notchWidth / 2 - 20, y: s.frame.maxY - barHeight, width: notchWidth + 40, height: barHeight + 2) // + 2: the top edge itself is y == maxY
         panel.contentView = NSHostingView(rootView: NotchView(notch: notchWidth, height: barHeight))
     }
 
@@ -194,6 +211,12 @@ final class Notch {
         if e.type == .leftMouseDown { pressedInside = e.window === panel }
         if e.type == .leftMouseUp { pressedInside = false }
         let shelfOpen = (NSApp.delegate as? AppDelegate)?.model.shown == true
+        if pinned && m.expanded {
+            let inside = panel.frame.contains(p)
+            if inside && e.type == .mouseMoved { pinned = false } // from here on it behaves like a hover
+            else if !inside && e.type == .leftMouseDown { pinned = false; setOpen(false) }
+            return
+        }
         guard UserDefaults.standard.bool(forKey: "notchHover"), !shelfOpen else { return setOpen(false) }
         if m.expanded {
             // Stay open while dragging something out of the tray.
@@ -213,6 +236,17 @@ final class Notch {
             DispatchQueue.main.asyncAfter(deadline: .now() + (fileDrag ? 0 : 0.12), execute: w)
         } else {
             pendingOpen?.cancel(); pendingOpen = nil
+        }
+    }
+
+    // Open from a click (File Tray tool, menu bar) rather than a hover. Closes by itself if you never go to it.
+    func openPinned() {
+        pinned = true
+        setOpen(true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, self.pinned else { return }
+            self.pinned = false
+            self.setOpen(false)
         }
     }
 
@@ -404,6 +438,7 @@ struct NotchPanel: View {
             HStack {
                 heading("Tray", "tray.full")
                 Spacer()
+                Button { m.chooseFiles() } label: { Image(systemName: "plus.circle") }.buttonStyle(.plain).help("Add files… (or double-click the tray)")
                 if !m.tray.isEmpty {
                     Button { m.airDrop() } label: { Image(systemName: "dot.radiowaves.up.forward") }.buttonStyle(.plain).help("AirDrop everything")
                     Button { m.tray = [] } label: { Image(systemName: "xmark.circle") }.buttonStyle(.plain).help("Empty the tray (files stay where they are)")
@@ -417,7 +452,7 @@ struct NotchPanel: View {
                     .overlay {
                         VStack(spacing: 4) {
                             Image(systemName: "tray.and.arrow.down").font(.system(size: 18))
-                            Text("Drop files here").font(.system(size: 11))
+                            Text("Drop files, or double-click").font(.system(size: 11))
                         }.foregroundStyle(.white.opacity(0.5))
                     }
             } else {
@@ -427,6 +462,9 @@ struct NotchPanel: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(m.dropTargeted ? 0.1 : 0)))
             }
         }
+        // Double-clicking a file opens it; double-clicking anywhere else in the tray adds files.
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { m.chooseFiles() }
     }
 
     func when(_ e: NextEvent, now: Date) -> String {
@@ -451,6 +489,7 @@ struct TrayItem: View {
         .contextMenu {
             Button("Open") { NSWorkspace.shared.open(url) }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            if canConvertToMarkdown(url) { Button("Copy as Markdown") { copyAsMarkdown([url]) } }
             Button("AirDrop") { NSApp.activate(); NSSharingService(named: .sendViaAirDrop)?.perform(withItems: [url]) }
             Divider()
             Button("Remove from Tray") { NotchModel.shared.tray.removeAll { $0 == url } }
@@ -481,4 +520,40 @@ func playerButton(_ symbol: String, _ command: String, size: CGFloat) -> some Vi
 func clock(_ seconds: Double) -> String {
     let s = Int(seconds.rounded(.down))
     return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+}
+
+// The File Tray's page in the main window: the same files as the notch, with a drop area of its own.
+struct FileTrayTool: View {
+    @ObservedObject var m = NotchModel.shared
+    @State private var targeted = false
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            CardBox(padding: 22) {
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionLabel(text: m.tray.isEmpty ? "The tray is empty" : "\(m.tray.count) file\(m.tray.count == 1 ? "" : "s") in the tray")
+                    if m.tray.isEmpty {
+                        Text("Drag files here or onto the notch, or double-click here or click Add Files… to pick several. They stay where they are on disk; the tray just keeps them in reach until you drag them somewhere or AirDrop them.")
+                            .font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 180, alignment: .topLeading)
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 80))], spacing: 10) { ForEach(m.tray, id: \.self) { TrayItem(url: $0) } }
+                            .frame(maxWidth: .infinity, minHeight: 180, alignment: .topLeading)
+                    }
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [7, 5])).opacity(targeted ? 1 : 0))
+            .onDrop(of: [.fileURL], isTargeted: $targeted) { m.addFiles($0); return true }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { m.chooseFiles() }
+            VStack(alignment: .leading, spacing: 12) {
+                PrimaryButton(title: "Add Files…", symbol: "plus") { m.chooseFiles() }
+                SecondaryButton(title: "Open in the Notch", symbol: "rectangle.topthird.inset.filled") { Notch.shared.openPinned() }
+                if !m.tray.isEmpty {
+                    SecondaryButton(title: "AirDrop All", symbol: "dot.radiowaves.up.forward") { m.airDrop() }
+                    SecondaryButton(title: "Empty the Tray", symbol: "xmark.circle") { m.tray = [] }
+                }
+                Text("Hover the notch any time to see the tray. Removing files from it never deletes them.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }.frame(width: 240)
+        }
+    }
 }

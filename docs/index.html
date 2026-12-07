@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stash — clipboard history and 51 tools for your Mac</title>
-<meta name="description" content="Stash is a free Mac app that keeps everything you copy and 47 everyday tools in a shelf that drops from the top of your screen. Nothing leaves your Mac.">
-<meta property="og:title" content="Stash — clipboard history and 51 tools for your Mac">
-<meta property="og:description" content="Everything you copy and 47 everyday tools, one keystroke away. Free, local, open source.">
+<title>Stash — clipboard history and 53 tools for your Mac</title>
+<meta name="description" content="Stash is a free Mac app that keeps everything you copy and 53 everyday tools in a shelf that drops from the top of your screen. Nothing leaves your Mac.">
+<meta property="og:title" content="Stash — clipboard history and 53 tools for your Mac">
+<meta property="og:description" content="Everything you copy and 53 everyday tools, one keystroke away. Free, local, open source.">
 <meta property="og:image" content="screenshots/shelf-clipboard.png">
 <link rel="icon" href="screenshots/icon.png">
 <style>
@@ -322,7 +322,7 @@ section { scroll-margin-top: 72px; }
     <div class="hero__top" data-reveal>
       <h1 id="hero-title">Copy once.<br>Paste forever.</h1>
       <div class="hero__intro">
-        <p class="lead">Stash is a free Mac app that keeps everything you copy, and 47 everyday tools, in a shelf that drops from the top of your screen.</p>
+        <p class="lead">Stash is a free Mac app that keeps everything you copy, and 53 everyday tools, in a shelf that drops from the top of your screen.</p>
         <div class="hero__actions">
           <a class="btn btn--primary" href="https://github.com/srikarnadella/Stash/releases/latest/download/Stash.dmg">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M6 11l6 6 6-6M5 20h14"/></svg>
@@ -362,7 +362,7 @@ section { scroll-margin-top: 72px; }
       <div>
         <div class="showcase__caption" aria-live="polite">
           <h3 id="cap-title">The shelf</h3>
-          <p class="muted" id="cap-text">Clipboard and Shortcuts in one shelf; Tab switches between them. Images are searchable by the words inside them, and 1 to 9 runs a tool.</p>
+          <p class="muted" id="cap-text">Clipboard, Shortcuts and Glance in one shelf; Tab moves between them. Type an app or tool name and press Return to open it, and change any shortcut in Settings.</p>
         </div>
         <div class="reel__controls">
           <button class="round" type="button" data-reel="-1" aria-label="Previous screenshot"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
@@ -371,13 +371,15 @@ section { scroll-margin-top: 72px; }
       </div>
     </div>
     <div class="reel" id="reel">
-      <figure class="is-on" data-title="The shelf" data-text="Clipboard and Shortcuts in one shelf; Tab switches between them. Images are searchable by the words inside them, and 1 to 9 runs a tool.">
+      <figure class="is-on" data-title="The shelf" data-text="Clipboard, Shortcuts and Glance in one shelf; Tab moves between them. Type an app or tool name and press Return to open it, and change any shortcut in Settings.">
         <img src="screenshots/shelf-clipboard.png" alt="The Stash shelf in Clipboard mode, showing copied text, a link, a color, an image and JSON" width="1600" height="452">
         <img src="screenshots/shelf-shortcuts.png" alt="The Stash shelf in Shortcuts mode with Color Picker, Stay Awake, Word to PDF and Display Control tiles" width="1600" height="452" loading="lazy"></figure>
       <figure data-title="Your music, in the middle" data-text="Whatever's playing in Music or Spotify sits among your Shortcuts, with controls. Show it as album art, a spinning record or sound waves.">
         <img src="screenshots/shelf-player.png" alt="The Shortcuts shelf with a music player tile showing a spinning vinyl record, the song title and playback controls" width="1600" height="452" loading="lazy"></figure>
       <figure data-title="The notch, put to work" data-text="Hover the notch for the song playing, your next meeting, a quick timer and a tray for files you want to keep handy or AirDrop.">
         <img src="screenshots/notch-panel.png" alt="The panel that drops down from the notch, with a song and progress bar, the next meeting, a running timer and three files in a tray" width="1360" height="364" loading="lazy" style="background: linear-gradient(160deg, #39405a, #1b2433); padding: 0 6% 5%; box-sizing: border-box"></figure>
+      <figure data-title="Glance" data-text="The notch panel, as a shelf tab: what's playing, your next meeting, timers and the file tray. Double-click the tray to pick files, or right-click a PDF, Word or PowerPoint file to copy it as Markdown.">
+        <img src="screenshots/shelf-glance.png" alt="The Stash shelf on the Glance tab, with a song and playback controls, a Next section with timers, and an empty file tray" width="1640" height="532" loading="lazy"></figure>
       <figure data-title="Tiles your way" data-text="Make any Shortcut wide, rename it, recolour it or give it a new icon. Drag the music player wherever you want it.">
         <img src="screenshots/shelf-tiles.png" alt="The Shortcuts shelf with a wide pink tile named Grab a Colour, a purple Stay Awake tile and a one-slot music player" width="1600" height="452" loading="lazy"></figure>
       <figure data-title="Every tool, one window" data-text="Open Stash from the menu bar or Spotlight. Every tool is sorted by what it works on, and drags straight onto the shelf.">
@@ -454,20 +456,22 @@ section { scroll-margin-top: 72px; }
         <li><b>A player in Shortcuts</b><span>album art, vinyl or waves</span></li>
         <li><b>Play, pause, skip</b><span>Music and Spotify</span></li></ul></div>
       <div class="group" style="--c:var(--files)" data-reveal><h3>Hover the notch</h3><ul>
-        <li><b>File tray</b><span>drag files on, drag them off later</span></li>
+        <li><b>File tray</b><span>drag files on, or double-click to pick several</span></li>
+        <li><b>Copy as Markdown</b><span>right-click a PDF, Word or PowerPoint file</span></li>
         <li><b>AirDrop</b><span>everything in the tray at once</span></li>
         <li><b>Next meeting</b><span>with a countdown</span></li>
         <li><b>Timers</b><span>5, 15 or 25 minutes, one click</span></li></ul></div>
       <div class="group" style="--c:var(--mac)" data-reveal><h3>At a glance</h3><ul>
         <li><b>Volume</b><span>a level bar as you change it</span></li>
         <li><b>Charging</b><span>battery percent when you plug in</span></li>
-        <li><b>Camera Mirror</b><span>check yourself before a call</span></li></ul></div>
+        <li><b>Camera Mirror</b><span>check yourself before a call</span></li>
+        <li><b>Glance tab</b><span>the notch panel, one Tab away in the shelf</span></li></ul></div>
     </div>
   </section>
 
   <section class="tools wrap" id="tools" aria-labelledby="tools-title">
     <div class="tools__head" data-reveal>
-      <h2 id="tools-title">51 tools. Zero browser tabs.</h2>
+      <h2 id="tools-title">53 tools. Zero browser tabs.</h2>
       <p class="lead muted">The jobs you used to search the web for, done on your Mac. Every one is in Spotlight too: press <kbd>⌘Space</kbd> and type “compress pdf”.</p>
     </div>
     <div class="tools__cols" id="tool-list"></div>
@@ -572,7 +576,7 @@ section { scroll-margin-top: 72px; }
       </ul>
     </nav>
     <div class="t t--meta">
-      <p>Version 3.1</p>
+      <p>Version 3.2</p>
       <p class="small muted">macOS 15 or later<br>Apple silicon and Intel</p>
     </div>
     <div class="t t--gh">
@@ -729,8 +733,8 @@ const TOOLS = {
   Video: ['video', [['Download Video', 'Save a video from a link'], ['Record Screen', 'Record your screen to a video file'], ['Screen + Camera', 'Your screen with your camera on top'], ['Camera Mirror', 'Check yourself before a call'], ['Video to GIF', 'Turn a clip into an animated GIF'], ['Compress Video', 'Smaller files that still look good']]],
   Audio: ['audio', [['Record Audio', 'Record from your microphone'], ['Extract Audio', 'Pull the sound out of a video'], ['Convert Audio', 'M4A, WAV, AIFF and Apple Lossless']]],
   Images: ['images', [['Screenshot', 'An area, a window or the whole screen'], ['Convert Images', 'PNG, JPEG, HEIC, TIFF, GIF and BMP'], ['Compress Images', 'Make photos smaller for sharing'], ['Rotate & Flip', 'Turn or mirror images in bulk'], ['Remove Metadata', 'Strip location, camera and date'], ['Color Picker', 'Pick any color on screen'], ['Text from Screen', 'Copy the text in any part of the screen'], ['Scrolling Screenshot', 'A whole page as one tall image']]],
-  Docs: ['docs', [['PDF to Word', 'An editable Word document'], ['Word to PDF', 'Word, RTF, ODT or HTML'], ['Merge PDFs', 'PDFs and images into one'], ['Organize PDF', 'Reorder, rotate and remove pages'], ['Extract Pages', 'Chosen pages as a new PDF'], ['Delete Pages', 'Remove pages from a PDF'], ['Split PDF', 'Into pages or page ranges'], ['PDF to Images', 'Every page as PNG or JPEG'], ['Markdown to PDF', 'Nicely typeset .md files'], ['PowerPoint to PDF', 'PPTX and Keynote slides'], ['Sign PDF', 'Draw or type your signature'], ['Compress PDF', 'Shrink PDFs for email']]],
-  Files: ['files', [['Find Duplicates', 'Clear identical files'], ['Zip & Unzip', 'Make a .zip, or open one'], ['Organize Downloads', 'Sort Downloads into folders']]],
+  Docs: ['docs', [['PDF to Word', 'An editable Word document'], ['Convert to Markdown', 'PDF, Word or PowerPoint as .md'], ['Word to PDF', 'Word, RTF, ODT or HTML'], ['Merge PDFs', 'PDFs and images into one'], ['Organize PDF', 'Reorder, rotate and remove pages'], ['Extract Pages', 'Chosen pages as a new PDF'], ['Delete Pages', 'Remove pages from a PDF'], ['Split PDF', 'Into pages or page ranges'], ['PDF to Images', 'Every page as PNG or JPEG'], ['Markdown to PDF', 'Nicely typeset .md files'], ['PowerPoint to PDF', 'PPTX and Keynote slides'], ['Sign PDF', 'Draw or type your signature'], ['Compress PDF', 'Shrink PDFs for email']]],
+  Files: ['files', [['Find Duplicates', 'Clear identical files'], ['Zip & Unzip', 'Make a .zip, or open one'], ['File Tray', 'Park files in the notch'], ['Organize Downloads', 'Sort Downloads into folders']]],
   Mac: ['mac', [['Clipboard History', 'Everything you copied, in the shelf'], ['Network Speed Test', 'Download, upload, responsiveness'], ['Disk Speed Test', 'How fast your drives read and write'], ['Display Control', 'Brightness and resolution'], ['Battery Health', 'Capacity, cycles, temperature'], ['Clean Keyboard', 'Lock the keys to wipe them'], ['Fix “App Is Damaged”', 'Open apps macOS wrongly blocks'], ['Storage Explorer', "See what's filling your disk"], ['Stay Awake', 'Keep your Mac from sleeping'], ['Wi-Fi QR Code', 'Share your Wi-Fi with a code'], ['Uninstall App', 'An app and its leftovers'], ['Eject Disks', 'Every external drive at once'], ['Window Snap', 'Halves, thirds and corners from the keyboard']]],
   Developer: ['developer', [['JSON Formatter', 'Pretty-print and validate'], ['Clean Links', 'Strip tracking junk'], ['Password Generator', 'Passwords and passphrases'], ['Time Converter', 'Unix time ↔ dates and zones'], ['CSV ↔ JSON', 'Spreadsheets to JSON and back'], ['Hash Generator', 'MD5, SHA-1, SHA-256, SHA-512']]],
 };
@@ -754,6 +758,7 @@ const FAQ = [
   ['Why does it ask to control Music or Spotify, or for my calendar?', ['To show what is playing and let you play, pause and skip from the shelf and the notch. Calendar access is only asked for when you click Show my calendar, and your events never leave your Mac.']],
   ['Will it save my passwords?', ['No. Copies that password managers mark as secret are skipped and never stored.']],
   ['Which Macs does it run on?', ['Any Mac with macOS 15 Sequoia or later, Apple silicon or Intel.']],
+  ['Can I change the keyboard shortcuts?', ['Yes, all of them. Open Settings → Keyboard shortcuts, click a shortcut and press the keys you want. Shortcuts that work in any app need ⌘, ⌃ or ⌥.']],
   ['Why does it want Accessibility?', ['So it can paste the clip you pick into the app you were using. Without it Stash still copies; you press ⌘V yourself.']],
   ['Can Download Video handle YouTube?', ['Direct video links work out of the box. For YouTube and similar sites, install yt-dlp with Homebrew: brew install yt-dlp.']],
   ['How do I uninstall it?', ['Quit Stash from the menu bar and drag it from Applications to the Trash. Your history is in ~/Library/Application Support/Stash if you want it gone too.']],

@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 let docTools: [Tool] = [
     Tool(id: "pdf-word", name: "PDF to Word", category: .docs, symbol: "doc.text", summary: "Turn a PDF into an editable Word document",
          keywords: "docx convert edit", view: { AnyView(PDFToWordTool()) }),
+    Tool(id: "pdf-markdown", name: "Convert to Markdown", category: .docs, symbol: "text.page", summary: "PDF, Word or PowerPoint → .md",
+         keywords: "md markdown convert text notes obsidian llm pdf docx doc pptx slides ocr markitdown", view: { AnyView(ToMarkdownTool()) }),
     Tool(id: "word-pdf", name: "Word to PDF", category: .docs, symbol: "doc.richtext", summary: "Word, RTF, ODT or HTML → PDF",
          keywords: "docx doc rtf convert print", view: { AnyView(WordToPDFTool()) }),
     Tool(id: "merge-pdfs", name: "Merge PDFs", category: .docs, symbol: "doc.on.doc", summary: "Combine PDFs and images into one document",

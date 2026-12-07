@@ -4,7 +4,8 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum ShelfMode { case clips, shortcuts }
+enum ShelfMode: CaseIterable { case clips, shortcuts, glance } // glance: the notch panel (song, next meeting, timers, tray)
+let glanceExtra: CGFloat = 34 // the shelf is this much taller on the Glance tab
 
 // MARK: - Shortcut list (stored as ToolStore.favorites, in order)
 
@@ -173,12 +174,22 @@ struct ToolPicker: View {
                         }
                     }
                 }
+                .padding(.trailing, 14) // room for the scroll bar, which would otherwise sit on the + buttons
             }
         }
         .padding(12)
         .frame(width: 300, height: 400)
+        .matchesShelf()
     }
 }
+
+// Popovers get their own window. Without this its glass follows the Mac's appearance while the text follows the
+// shelf's, so a dark shelf over a white page gave white text on light glass.
+struct ShelfScheme: ViewModifier {
+    @AppStorage("lightShelf") var light = false
+    func body(content: Content) -> some View { content.environment(\.colorScheme, light ? .light : .dark).preferredColorScheme(light ? .light : .dark) }
+}
+extension View { func matchesShelf() -> some View { modifier(ShelfScheme()) } }
 
 // MARK: - Drop handling
 
@@ -217,10 +228,13 @@ struct ShortcutsRow: View {
     @ObservedObject var caffeine = Caffeine.shared
     @ObservedObject var np = NowPlaying.shared
     @ObservedObject var mirror = CameraMirror.shared // so its tile shows "On" while open
+    @ObservedObject var apps = InstalledApps.shared   // redraw once the app list has loaded
     @AppStorage("playerSlot") var playerSlot = -1 // -1: the middle of the row
     @AppStorage("playerHidden") var playerHidden = false
     @AppStorage("playerStyle") var playerStyle = PlayerStyle.art
     @State private var customizing: String?
+    @State private var rowWidth: CGFloat = 0
+    @State private var addShown = false
     @Environment(\.ink) var ink
 
     var body: some View {
@@ -230,21 +244,40 @@ struct ShortcutsRow: View {
         let slot = playerSlot < 0 ? items.count / 2 : min(playerSlot, items.count)
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 10) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { i, t in
-                        if media && i == slot { player(slot, count: items.count) }
-                        tile(t, index: i, editing: editing)
+                HStack(spacing: 10) {
+                    // The tiles fill at least the visible width, so Add tool always starts just past the right edge
+                    // and only comes into view (fading in) when you scroll right.
+                    HStack(spacing: 10) {
+                        // While searching, matching apps come first, so typing a name and pressing Return opens it.
+                        let apps = m.appItems
+                        ForEach(Array(apps.enumerated()), id: \.element) { j, app in
+                            AppTile(url: app, selected: j == m.selection).id(app.path)
+                                .onTapGesture { m.act { openApp(app) } }
+                        }
+                        ForEach(Array(items.enumerated()), id: \.element.id) { i, t in
+                            if media && i == slot { player(slot, count: items.count) }
+                            tile(t, index: apps.count + i, editing: editing)
+                        }
+                        if media && slot == items.count { player(slot, count: items.count) }
+                        if editing && items.isEmpty {
+                            AddTile()
+                            Text("Drag tools here from the main window, or click Add tool.")
+                                .font(.system(size: 12)).foregroundStyle(ink.fg.opacity(0.45)).frame(width: 260, alignment: .leading)
+                        }
                     }
-                    if media && slot == items.count { player(slot, count: items.count) }
-                    if editing { AddTile() }
-                    if editing && items.isEmpty {
-                        Text("Drag tools here from the main window, or click Add tool.")
-                            .font(.system(size: 12)).foregroundStyle(ink.fg.opacity(0.45)).frame(width: 260, alignment: .leading)
+                    .frame(minWidth: rowWidth, alignment: .leading)
+                    if editing && !items.isEmpty {
+                        AddTile().opacity(addShown ? 1 : 0).scaleEffect(addShown ? 1 : 0.9).animation(.easeOut(duration: 0.2), value: addShown)
                     }
                 }
             }
+            .onScrollGeometryChange(for: CGFloat.self, of: { $0.containerSize.width }) { _, w in rowWidth = w }
+            .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.x + $0.containerSize.width > $0.contentSize.width - 150 }) { _, end in addShown = end }
             .frame(height: 112)
-            .onChange(of: m.selection) { _, s in if items.indices.contains(s) { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(items[s].id) } } }
+            .onChange(of: m.selection) { _, s in
+                let ids = m.appItems.map(\.path) + items.map(\.id)
+                if ids.indices.contains(s) { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(ids[s]) } }
+            }
         }
         .onAppear { if isMock, let id = ProcessInfo.processInfo.environment["MOCK_EDIT"] { customizing = id } } // screenshot of the editor
         // Dropping in empty space adds to the end.
@@ -355,6 +388,7 @@ struct TileEditor: View {
         }
         .padding(14)
         .frame(width: 300)
+        .matchesShelf()
     }
 
     func swatch(_ hex: String?, _ color: Color) -> some View {
@@ -438,5 +472,75 @@ struct CardRowDrop: DropDelegate {
         }
         mainDragging = nil
         return true
+    }
+}
+
+// MARK: - Apps in the Shortcuts search
+
+// Apps in the Applications folders (and one folder down, for suites), re-read each time the shelf opens.
+final class InstalledApps: ObservableObject {
+    static let shared = InstalledApps()
+    @Published var all: [URL] = []
+    var bundleIDs: [URL: String] = [:] // lowercased, so "vscode" finds Visual Studio Code (com.microsoft.VSCode)
+
+    func refresh() {
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            let roots = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
+                         fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
+            var seen = Set<String>(), apps: [URL] = []
+            for root in roots {
+                for name in (try? fm.contentsOfDirectory(atPath: root)) ?? [] {
+                    let u = URL(fileURLWithPath: root).appendingPathComponent(name)
+                    let found = u.pathExtension == "app" ? [u]
+                        : ((try? fm.contentsOfDirectory(atPath: u.path)) ?? []).filter { $0.hasSuffix(".app") }.map { u.appendingPathComponent($0) }
+                    // Background-only helpers (URL handlers, agents) have no window to open.
+                    for a in found where !isBackgroundOnly(a) && seen.insert(appDisplayName(a)).inserted { apps.append(a) }
+                }
+            }
+            let ids = Dictionary(apps.compactMap { a in Bundle(url: a)?.bundleIdentifier.map { (a, $0.lowercased()) } }) { x, _ in x }
+            DispatchQueue.main.async { self.bundleIDs = ids; self.all = apps }
+        }
+    }
+
+    // Names that start with the search first, then names that contain it, then apps found by their bundle ID.
+    func matching(_ query: String) -> [URL] {
+        let q = query.lowercased().trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        let ranked: [(URL, Int, String)] = all.compactMap { a in
+            let name = appDisplayName(a).lowercased()
+            let rank = name.hasPrefix(q) ? 0 : name.contains(q) ? 1 : bundleIDs[a]?.contains(q) == true ? 2 : nil
+            return rank.map { (a, $0, name) }
+        }
+        return Array(ranked.sorted { ($0.1, $0.2) < ($1.1, $1.2) }.prefix(12).map(\.0))
+    }
+}
+
+func isBackgroundOnly(_ app: URL) -> Bool {
+    let v = Bundle(url: app)?.object(forInfoDictionaryKey: "LSBackgroundOnly")
+    return (v as? Bool) == true || (v as? String) == "1" || (v as? String)?.lowercased() == "true"
+}
+
+func appDisplayName(_ u: URL) -> String { FileManager.default.displayName(atPath: u.path).replacingOccurrences(of: ".app", with: "") }
+func openApp(_ u: URL) { NSWorkspace.shared.openApplication(at: u, configuration: NSWorkspace.OpenConfiguration()) }
+
+struct AppTile: View {
+    let url: URL
+    let selected: Bool
+    @State private var hover = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 34, height: 34)
+            Spacer(minLength: 0)
+            Text(appDisplayName(url)).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(2)
+            Text("Opens the app").font(.system(size: 10)).foregroundStyle(.white.opacity(0.7))
+        }
+        .padding(10)
+        .frame(width: 150, height: 112, alignment: .topLeading)
+        .background(Color.white.opacity(hover ? 0.16 : 0.1))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(selected ? Color.accentColor : .white.opacity(0.1), lineWidth: selected ? 2.5 : 1))
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
     }
 }

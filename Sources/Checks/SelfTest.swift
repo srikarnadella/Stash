@@ -96,8 +96,35 @@ func runSelfTest() {
     let half = NSBitmapImageRep(data: scaledPNG(img.representation(using: .png, properties: [:])!, factor: 0.5)!)!
     precondition(half.pixelsWide == 100 && half.pixelsHigh == 50)
     precondition(img.representation(using: .jpeg, properties: [.compressionFactor: 0.85]).flatMap(NSBitmapImageRep.init(data:)) != nil)
+    // shortcuts: stored form round-trips; plain keys count as typing (except Tab, Esc, arrows); a press matches only its exact modifiers
+    let next = KeyCombo(key: 124, mods: .command, keyLabel: "→")
+    precondition(KeyCombo(stored: next.stored) == next && next.label == "⌘→" && next.carbonMods == cmdKey)
+    precondition(KeyCombo(stored: "49,0,Space")!.typesText && !KeyCombo(stored: "48,0,⇥")!.typesText && KeyCombo(stored: "junk") == nil)
+    let press = { (mods: NSEvent.ModifierFlags) in NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 124)! }
+    precondition(next.matches(press(.command)) && !next.matches(press([.command, .shift])) && !next.matches(press([])))
+    // app search: names starting with the query come first, then alphabetical; no query, no apps
+    let apps = InstalledApps()
+    apps.all = ["Notes", "Keynote", "Safari", "Notion"].map { URL(fileURLWithPath: "/Applications/\($0).app") }
+    precondition(apps.matching("no").map(appDisplayName) == ["Notes", "Notion", "Keynote"] && apps.matching(" ").isEmpty)
+    let code = URL(fileURLWithPath: "/Applications/Visual Studio Code.app")
+    apps.all.append(code); apps.bundleIDs[code] = "com.microsoft.vscode"
+    precondition(apps.matching("vscode") == [code]) // found by bundle ID
     // tools
-    precondition(Set(allTools.map(\.id)).count == allTools.count && allTools.count == 51)
+    precondition(Set(allTools.map(\.id)).count == allTools.count && allTools.count == 53)
+    // PDF → Markdown: sizes become heading levels, bullets become lists, wrapped lines and hyphens rejoin,
+    // page numbers and a header repeated on every page are dropped
+    let L = { (t: String, s: CGFloat) in PDFLine(text: t, size: s, bold: false) }
+    let mdPages = [[L("Report", 24), L("Acme", 9), L("Overview", 16), L("This sentence wraps across two lines and keeps go-", 11), L("ing here.", 11), L("• first", 11), L("1", 9)],
+                   [L("Acme", 9), L("Second page text runs long enough to look like a full body line.", 11), L("2", 9)],
+                   [L("Acme", 9), L("End.", 11), L("•", 11), L("•", 11), L("x", 11), L("y", 11), L("3", 9)]]
+    precondition(markdown(from: mdPages) == "# Report\n\n## Overview\n\nThis sentence wraps across two lines and keeps going here.\n\n- first Second page text runs long enough to look like a full body line. End.\n- x\n- y\n",
+                 markdown(from: mdPages))
+    // …rows with aligned cells become a table; two columns of running text don't
+    let C = { (cells: [(CGFloat, String)]) in PDFLine(text: cells.map(\.1).joined(separator: " "), size: 10, bold: false, cells: cells.map { (x: $0.0, text: $0.1) }) }
+    precondition(markdown(from: [[C([(50, "Model"), (200, "BLEU"), (300, "Cost")]), C([(50, "Ours"), (203, "28.4"), (300, "2.3")]), C([(50, "Base"), (210, "26"), (305, "1.0")])]])
+                 == "| Model | BLEU | Cost |\n| --- | --- | --- |\n| Ours | 28.4 | 2.3 |\n| Base | 26 | 1.0 |\n")
+    let prose = String(repeating: "long words in a column ", count: 3)
+    precondition(!markdown(from: [[C([(50, prose), (300, prose)]), C([(50, prose), (300, prose)])]]).contains("|"))
     // Scrolling screenshot: finds a 30-row scroll despite blank rows (0) and a fixed 5-row footer; no scroll → nil
     let page = (0..<300).map { $0 % 7 == 0 ? 0 : $0 * 31 + 1 }
     let footRows = [9001, 9002, 9003, 9004, 9005]

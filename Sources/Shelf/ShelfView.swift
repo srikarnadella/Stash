@@ -38,6 +38,7 @@ final class PickerModel: ObservableObject {
     @Published var newName = ""
     @Published var mode: ShelfMode = .clips { didSet { if mode != oldValue { selection = 0; query = "" } } }
     @Published var dropTargeted = false
+    @Published var addingTool = false // the Add tool popover
     var draggingTool: String?
     var dragging: UUID?
     var forceHover: Int?                 // mock screenshots only
@@ -61,6 +62,7 @@ final class PickerModel: ObservableObject {
         let q = query.trimmingCharacters(in: .whitespaces)
         return q.isEmpty ? ToolStore.shared.favorites.compactMap(tool) : allTools.filter { $0.matches(q) }
     }
+    var appItems: [URL] { mode == .shortcuts ? InstalledApps.shared.matching(query) : [] } // apps after the tools while searching
     var pickedClips: [Clip] { picked.compactMap { id in Store.shared.clips.first { $0.id == id } } }
     var isHistoryTab: Bool { filter == nil && collection == nil && !pinnedOnly }
 
@@ -71,6 +73,14 @@ final class PickerModel: ObservableObject {
         let tabs: [(Kind?, String?)] = [(nil, nil)] + visibleKinds.map { ($0, nil) } + Store.shared.collections.map { (nil, $0) }
         guard tabs.indices.contains(n) else { return }
         pinnedOnly = false; filter = tabs[n].0; collection = tabs[n].1
+    }
+
+    // ⌘→ / ⌘← (or as set in Settings): through the pills in order — Favorites, History, types, collections.
+    func stepTab(_ by: Int) {
+        let tabs: [(Bool, Kind?, String?)] = [(true, nil, nil), (false, nil, nil)] + visibleKinds.map { (false, $0, nil) } + Store.shared.collections.map { (false, nil, $0) }
+        let now = tabs.firstIndex { $0.0 == pinnedOnly && $0.1 == filter && $0.2 == collection } ?? 1
+        let t = tabs[(now + by + tabs.count) % tabs.count]
+        pinnedOnly = t.0; filter = t.1; collection = t.2
     }
 
     func togglePick(_ id: UUID) { if let i = picked.firstIndex(of: id) { picked.remove(at: i) } else { picked.append(id) } }
@@ -365,10 +375,11 @@ struct PickerView: View {
     @ObservedObject var recorder = ScreenRecorder.shared
     @ObservedObject var caffeine = Caffeine.shared
     @ObservedObject var m: PickerModel
+    @ObservedObject var notch = NotchModel.shared
+    @ObservedObject var apps = InstalledApps.shared // the ↩ hint names the selected app once the list has loaded
     @AppStorage("lightShelf") var light = false
     @FocusState var focused: Bool
     @FocusState var nameFocused: Bool
-    @State private var pickingTool = false
 
     var ink: Ink { light ? lightInk : darkInk }
     func count(_ k: Kind) -> Int { store.clips.lazy.filter { $0.kind == k }.count }
@@ -380,6 +391,15 @@ struct PickerView: View {
             pillRow
             if m.mode == .shortcuts {
                 ShortcutsRow(m: m)
+            } else if m.mode == .glance {
+                // The notch panel, on a dark card so it reads on the light shelf too. Files dropped here go in the tray.
+                NotchPanel(top: -6)
+                    .frame(maxWidth: .infinity).frame(height: 112 + glanceExtra)
+                    .background(.black, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.08)))
+                    .onDrop(of: [.fileURL], isTargeted: $notch.dropTargeted) { notch.addFiles($0); return true }
+                    .environment(\.colorScheme, .dark)
+                    .onAppear { notch.loadNextEvent() }
             } else if items.isEmpty {
                 Text(emptyText).font(.system(size: 13)).foregroundStyle(ink.fg.opacity(0.4))
                     .frame(maxWidth: .infinity).frame(height: 112)
@@ -389,7 +409,7 @@ struct PickerView: View {
             if m.previewing, m.mode == .clips, let sel = m.selected { PreviewPane(clip: sel, act: m.act) }
         }
         .padding(.horizontal, 18 + 14).padding(.top, 14).padding(.bottom, 16)
-        .frame(width: shelfSize.width, height: shelfSize.height + (m.previewing ? previewHeight : 0), alignment: .top)
+        .frame(width: shelfSize.width, height: shelfSize.height + (m.previewing && m.mode == .clips ? previewHeight : 0) + (m.mode == .glance ? glanceExtra : 0), alignment: .top)
         .background(ink.bg, in: NotchShape())
         .scaleEffect(x: m.shown ? 1 : 0.6, y: m.shown ? 1 : 0.1, anchor: .top)
         .opacity(m.shown ? 1 : 0)
@@ -424,11 +444,17 @@ struct PickerView: View {
 
     var queryRow: some View {
         HStack(spacing: 8) {
+            if m.mode == .glance {
+                Image(systemName: "rectangle.topthird.inset.filled").foregroundStyle(ink.fg.opacity(0.5))
+                Text("What's playing, what's next, and your file tray").font(.system(size: 14)).foregroundStyle(ink.fg.opacity(0.5))
+                Spacer()
+            } else {
             Image(systemName: "magnifyingglass").foregroundStyle(ink.fg.opacity(0.5))
             TextField("", text: $m.query, prompt: Text(m.mode == .shortcuts ? "Search all tools…" : "Search…  (try app:safari, type:image, today)").foregroundStyle(ink.fg.opacity(0.35)))
                 .textFieldStyle(.plain).font(.system(size: 14)).foregroundStyle(ink.fg).focused($focused)
             if store.paused { Text("Paused").font(.caption).foregroundStyle(.orange) }
             status
+            }
             toolButton("folder.badge.plus", help: "New collection") { m.startNaming(.newCollection(nil)) }
             toolButton("square.grid.2x2", help: "Open all tools") { m.act { MainWindowController.shared.show(.home) } }
             toolButton("gearshape", help: "Settings (⌘,)") { m.onSettings() }
@@ -439,8 +465,10 @@ struct PickerView: View {
     @ViewBuilder var status: some View {
         if m.mode == .shortcuts {
             if m.query.isEmpty {
-                Text("1–9 run  ↩ open  drag to reorder  tab ⇄ clipboard").font(.system(size: 10.5)).foregroundStyle(ink.fg.opacity(0.3))
-            } else if let t = m.toolItems.indices.contains(m.selection) ? m.toolItems[m.selection] : nil {
+                Text("1–9 run  ↩ open  drag to reorder  \(Shortcut.switchMode.label) next shelf").font(.system(size: 10.5)).foregroundStyle(ink.fg.opacity(0.3))
+            } else if m.appItems.indices.contains(m.selection) {
+                chip("↩ open \(appDisplayName(m.appItems[m.selection]))", symbol: "app", color: .accentColor)
+            } else if let t = m.toolItems.indices.contains(m.selection - m.appItems.count) ? m.toolItems[m.selection - m.appItems.count] : nil {
                 chip("↩ \(t.name)", symbol: t.symbol, color: t.category.color)
             }
         } else if !m.trusted {
@@ -479,8 +507,9 @@ struct PickerView: View {
     var modeSwitch: some View {
         HStack(spacing: 6) {
             Pill(title: "Clipboard", count: nil, selected: m.mode == .clips, symbol: "doc.on.clipboard") { m.mode = .clips }
+                .help("\(Shortcut.switchMode.label) switches between Clipboard, Shortcuts and Glance · \(Shortcut.previousTab.label) \(Shortcut.nextTab.label) change tabs")
             Pill(title: "Shortcuts", count: tools.favorites.count, selected: m.mode == .shortcuts, symbol: "square.grid.2x2.fill") { m.mode = .shortcuts }
-                .help("Your tools — \(shortcutsHotkeyLabel) opens the shelf here. Drag tools in from the main window.")
+                .help("Your tools — \(shortcutsHotkeyLabel) opens the shelf here, \(Shortcut.switchMode.label) switches to it. Drag tools in from the main window.")
                 .onDrop(of: [.text], isTargeted: nil) { providers in
                     loadToolID(providers) { id in
                         if !tools.favorites.contains(id) { tools.addShortcut(id); addedToast(id) }
@@ -488,23 +517,33 @@ struct PickerView: View {
                     }
                     return true
                 }
+            Pill(title: "Glance", count: nil, selected: m.mode == .glance, symbol: "rectangle.topthird.inset.filled") { m.mode = .glance }
+                .help("What's playing, your next meeting, timers and the file tray — the same as hovering the notch")
             Rectangle().fill(ink.fg.opacity(0.15)).frame(width: 1, height: 20).padding(.horizontal, 2)
         }
+        .fixedSize() // the hint text beside it gives way, never the tab names
     }
 
     @ViewBuilder var pillRow: some View {
-        if m.mode == .shortcuts {
+        if m.mode == .glance {
             HStack(spacing: 6) {
                 modeSwitch
-                Text(m.query.isEmpty ? "Drag tools in from the main window, or click Add tool" : "All tools matching “\(m.query)” — hover to add")
+                Text("Also opens when you hover the notch · drop files here to park them").font(.system(size: 12)).foregroundStyle(ink.fg.opacity(0.45)).lineLimit(1)
+                Spacer()
+            }
+            .frame(height: 30)
+        } else if m.mode == .shortcuts {
+            HStack(spacing: 6) {
+                modeSwitch
+                Text(m.query.isEmpty ? "Type to search tools and apps, or drag tools in from the main window" : "Tools and apps matching “\(m.query)” — hover a tool to add it")
                     .font(.system(size: 12)).foregroundStyle(ink.fg.opacity(0.45)).lineLimit(1)
                 Spacer()
-                Button { pickingTool = true } label: {
+                Button { m.addingTool = true } label: {
                     Label("Add", systemImage: "plus").font(.system(size: 12, weight: .semibold))
                         .padding(.horizontal, 10).frame(height: 26).background(Color.accentColor, in: Capsule()).foregroundStyle(.white)
                 }
                 .buttonStyle(.plain).help("Add a tool to your Shortcuts")
-                .popover(isPresented: $pickingTool, arrowEdge: .bottom) { ToolPicker() }
+                .popover(isPresented: $m.addingTool, arrowEdge: .bottom) { ToolPicker() }
                 Button { m.act { MainWindowController.shared.show(.home) } } label: {
                     Label("Browse Tools", systemImage: "square.grid.2x2").font(.system(size: 12, weight: .medium))
                         .padding(.horizontal, 10).frame(height: 26).background(ink.fg.opacity(0.1), in: Capsule()).foregroundStyle(ink.fg.opacity(0.85))
@@ -604,7 +643,7 @@ struct PickerView: View {
 
     func badge(_ i: Int) -> String? {
         guard m.query.isEmpty else { return nil }
-        if m.isHistoryTab { return i < 10 ? "⌃⌘\((i + 1) % 10)" : nil }
+        if m.isHistoryTab { return i < 10 ? Shortcut.pasteRecent.label + "\((i + 1) % 10)" : nil }
         return i < 9 ? "\(i + 1)" : nil
     }
 
@@ -640,6 +679,9 @@ struct PickerView: View {
         }
         if clip.kind == .image { imageMenu(clip) }
         Button("Copy") { write(clip, plain: false); store.bump(clip.id) }
+        if clip.kind == .file, case let files = clip.text.split(separator: "\n").map({ URL(fileURLWithPath: String($0)) }), files.contains(where: canConvertToMarkdown) {
+            Button("Copy as Markdown") { m.act { copyAsMarkdown(files) } }
+        }
         Button("Quick Look") { m.selection = index; m.previewing = true }
         Divider()
         Button(clip.title == nil ? "Add Title…" : "Rename…") { m.startNaming(.clipTitle(clip.id), initial: clip.title ?? "") }

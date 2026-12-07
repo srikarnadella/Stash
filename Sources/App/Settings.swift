@@ -11,10 +11,8 @@ import SQLite3
 
 // MARK: - Settings
 
-let hotkeyKeys = "abcdefghijklmnopqrstuvwxyz".map(String.init) + ["space"]
 func keyName(_ k: String) -> String { k == "space" ? "Space" : k.uppercased() }
 func hotkeyCode(_ k: String, fallback: Int) -> Int { k == "space" ? kVK_Space : Int(keyCode(for: k, fallback: fallback)) }
-let hotkeyMods: [(label: String, flags: Int)] = [("⌃⌘", cmdKey | controlKey), ("⌥⌘", cmdKey | optionKey), ("⇧⌘", cmdKey | shiftKey), ("⌃⌥", controlKey | optionKey)]
 let collectionPalette = ["#FF5A5F", "#FF9F1C", "#FFD60A", "#34C759", "#2EC4B6", "#2E86DE", "#7B61FF", "#FF6FB5"]
 let paletteNames = ["Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink"]
 
@@ -28,17 +26,6 @@ func registerDefaults() {
 }
 
 var ignoredApps: [String] { (UserDefaults.standard.string(forKey: "ignoredApps") ?? "").split(separator: "\n").map(String.init) }
-var hotkeyParts: [String] {
-    let d = UserDefaults.standard
-    let mods = hotkeyMods[min(d.integer(forKey: "hotkeyMods"), hotkeyMods.count - 1)].label.map(String.init)
-    return mods + [keyName(d.string(forKey: "hotkeyLetter") ?? "v")]
-}
-var hotkeyLabel: String { hotkeyParts.joined() }
-// Shortcuts uses the same modifier keys as the clipboard shortcut, with its own letter (B by default).
-var shortcutsHotkeyLabel: String {
-    let d = UserDefaults.standard
-    return hotkeyMods[min(d.integer(forKey: "hotkeyMods"), hotkeyMods.count - 1)].label + keyName(d.string(forKey: "shortcutsLetter") ?? "b")
-}
 
 func appName(_ bundle: String) -> String {
     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { return bundle }
@@ -71,10 +58,7 @@ func openAccessibilitySettings() {
 struct SettingsView: View {
     @AppStorage("historyLimit") var limit = 500
     @AppStorage("retentionDays") var days = 0
-    @AppStorage("hotkeyLetter") var letter = "v"
-    @AppStorage("shortcutsLetter") var shortcutsLetter = "b"
     @AppStorage("spotlightTools") var spotlightTools = true
-    @AppStorage("hotkeyMods") var mods = 0
     @AppStorage("lightShelf") var light = false
     @AppStorage("notchPlayer") var notchPlayer = true
     @AppStorage("notchHover") var notchHover = true
@@ -97,19 +81,6 @@ struct SettingsView: View {
                         if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
                         loginOn = SMAppService.mainApp.status == .enabled
                     }
-                HStack {
-                    Text("Open shelf")
-                    Spacer()
-                    Picker("", selection: $mods) { ForEach(hotkeyMods.indices, id: \.self) { Text(hotkeyMods[$0].label).tag($0) } }.labelsHidden().fixedSize()
-                    Picker("", selection: $letter) { ForEach(hotkeyKeys, id: \.self) { Text(keyName($0)).tag($0) } }.labelsHidden().fixedSize()
-                }
-                HStack {
-                    Text("Open Shortcuts")
-                    Spacer()
-                    Text(hotkeyMods[min(mods, hotkeyMods.count - 1)].label).foregroundStyle(.secondary)
-                    Picker("", selection: $shortcutsLetter) { ForEach(hotkeyKeys, id: \.self) { Text(keyName($0)).tag($0) } }.labelsHidden().fixedSize()
-                }
-                if shortcutsLetter == letter { Text("Pick a different key from the clipboard shortcut.").font(.caption).foregroundStyle(.orange) }
                 Picker("Shelf style", selection: $light) { Text("Dark").tag(false); Text("Light").tag(true) }.pickerStyle(.segmented)
                 Toggle("Show what's playing around the notch", isOn: $notchPlayer)
                     .help("Album art and levels beside the notch while Music or Spotify plays.")
@@ -120,6 +91,18 @@ struct SettingsView: View {
                     .onChange(of: spotlightTools) { updateSpotlight() }
                     .help("Search “compress pdf” or “stay awake” with ⌘Space. Only tools are listed — never your clipboard.")
                 Button("Show Welcome Guide") { showWelcome() }
+            }
+
+            Section {
+                ForEach(Shortcut.allCases.filter(\.global)) { s in LabeledContent(s.title) { ShortcutRecorder(s) } }
+            } header: { Text("Keyboard shortcuts · in any app") } footer: {
+                Text("Click a shortcut, then press the keys you want. These need ⌘, ⌃ or ⌥ so they don't get in the way of typing.").foregroundStyle(.secondary)
+            }
+
+            Section {
+                ForEach(Shortcut.allCases.filter { !$0.global }) { s in LabeledContent(s.title) { ShortcutRecorder(s) } }
+            } header: { Text("Keyboard shortcuts · in the shelf") } footer: {
+                Text("Arrows move, Return pastes (⇧ for plain text), Esc closes, 1–9 picks, and ⌘1–9 jumps to a tab. A key without ⌘, ⌃ or ⌥ only works while the search box is empty.").foregroundStyle(.secondary)
             }
 
             Section {

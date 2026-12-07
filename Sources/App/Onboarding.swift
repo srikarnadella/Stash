@@ -137,7 +137,7 @@ struct OnboardingView: View {
             .padding(.horizontal, 16).frame(height: 36)
             .background(.white.opacity(o.triedShortcut ? 0.25 : 0.12), in: Capsule())
             .animation(.spring(), value: o.triedShortcut)
-            Text("Tip: ⌃⌘1 … ⌃⌘9 paste your recent clips without opening anything.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.7))
+            Text("Tip: \(Shortcut.pasteRecent.label)1 … \(Shortcut.pasteRecent.label)9 paste your recent clips without opening anything.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.7))
         }
     }
 

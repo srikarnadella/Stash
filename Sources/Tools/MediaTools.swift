@@ -46,7 +46,7 @@ let audioTools: [Tool] = [
 
 let imageTools: [Tool] = [
     Tool(id: "screenshot", name: "Screenshot", category: .images, symbol: "camera.viewfinder", summary: "Capture an area, a window or the whole screen",
-         keywords: "capture screen grab", quick: { Task { await takeScreenshot(mode: 0, toClipboard: true, delay: 0) } }, view: { AnyView(ScreenshotTool()) }),
+         keywords: "capture screen grab", quick: { Task { await quickScreenshot() } }, view: { AnyView(ScreenshotTool()) }),
     Tool(id: "convert-images", name: "Convert Images", category: .images, symbol: "photo.on.rectangle", summary: "PNG, JPEG, HEIC, TIFF, GIF and BMP",
          keywords: "heic jpg png format change", view: { AnyView(ConvertImagesTool()) }),
     Tool(id: "compress-images", name: "Compress Images", category: .images, symbol: "rectangle.compress.vertical", summary: "Make photos smaller for sharing",
@@ -465,6 +465,13 @@ struct ConvertAudioTool: View {
 // MARK: - Screenshot
 
 @discardableResult
+// From Shortcuts: pick an area, then say whether it landed on the clipboard (Esc cancels quietly).
+func quickScreenshot() async {
+    let before = NSPasteboard.general.changeCount
+    _ = await takeScreenshot(mode: 0, toClipboard: true, delay: 0)
+    if NSPasteboard.general.changeCount != before { toast("Screenshot copied — ⌘V to paste", symbol: "camera.viewfinder") }
+}
+
 func takeScreenshot(mode: Int, toClipboard: Bool, delay: Int) async -> URL? {
     var args = [mode == 0 ? "-i" : mode == 1 ? "-iW" : "-m"]
     if delay > 0 { args += ["-T", String(delay)] }

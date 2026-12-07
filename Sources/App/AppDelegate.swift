@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var dropSession = false
     var dropWatch: Timer?
     var shortcutsHotkey: EventHotKeyRef?
+    var recentHotkeys: [EventHotKeyRef?] = []
+    var mockBackdrop: NSWindow?
     var shortcutsItem: NSMenuItem!
     var bag: Set<AnyCancellable> = []
 
@@ -51,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         openItem.target = self
         shortcutsItem = menu.addItem(withTitle: "Open Shortcuts", action: #selector(openShortcuts), keyEquivalent: "")
         shortcutsItem.target = self
+        menu.addItem(withTitle: "Open File Tray", action: #selector(openTray), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Open Stash", action: #selector(openMain), keyEquivalent: "o").target = self
         menu.addItem(withTitle: "Pick Color from Screen", action: #selector(pickColor), keyEquivalent: "").target = self
         stayAwakeItem = menu.addItem(withTitle: "Stay Awake", action: #selector(toggleStayAwake), keyEquivalent: "")
@@ -78,10 +81,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         installHotkeyHandler()
         registerShelfHotkey()
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.registerShelfHotkey() }
-        let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0]
-        for (i, key) in digits.enumerated() {
-            registerHotkey(key) { if Store.shared.clips.indices.contains(i) { paste(Store.shared.clips[i]) } }
-        }
 
         Store.shared.trim()
         watcher.start()
@@ -167,6 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func openMain() { MainWindowController.shared.show() }
     @objc func handleReopen(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) { MainWindowController.shared.show() }
     @objc func openShortcuts() { show(mode: .shortcuts) }
+    @objc func openTray() { Notch.shared.openPinned() }
     @objc func stopRecording() {
         Task {
             if ScreenRecorder.shared.recording { await ScreenRecorder.shared.stop() }
@@ -175,19 +175,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     @objc func toggleStayAwake() { Caffeine.shared.toggle() }
 
-    // ⌃⌘V opens the clipboard, ⌃⌘B opens Shortcuts (letters and modifiers are set in Settings).
-    // Pressing a shortcut again closes the shelf; pressing the other one switches mode.
+    // Open Clipboard (⌃⌘V), Open Shortcuts (⌃⌘B) and paste-a-recent-clip (⌃⌘1…0), as set in Settings.
+    // Pressing a shelf shortcut again closes the shelf; pressing the other one switches mode.
     func registerShelfHotkey() {
-        guard hotkeyLabel + shortcutsHotkeyLabel != registeredHotkey else { return }
-        registeredHotkey = hotkeyLabel + shortcutsHotkeyLabel
-        if let r = shelfHotkey { UnregisterEventHotKey(r) }
-        if let r = shortcutsHotkey { UnregisterEventHotKey(r) }
-        let d = UserDefaults.standard
-        let mods = hotkeyMods[min(d.integer(forKey: "hotkeyMods"), hotkeyMods.count - 1)].flags
-        let clipLetter = d.string(forKey: "hotkeyLetter") ?? "v", shortLetter = d.string(forKey: "shortcutsLetter") ?? "b"
-        shelfHotkey = registerHotkey(hotkeyCode(clipLetter, fallback: kVK_ANSI_V), mods: mods) { [weak self] in self?.toggleShelf(.clips) }
-        if shortLetter != clipLetter {
-            shortcutsHotkey = registerHotkey(hotkeyCode(shortLetter, fallback: kVK_ANSI_B), mods: mods) { [weak self] in self?.toggleShelf(.shortcuts) }
+        let clip = Shortcut.openClipboard.combo, short = Shortcut.openShortcuts.combo, recent = Shortcut.pasteRecent.combo
+        let signature = clip.stored + short.stored + recent.stored
+        guard signature != registeredHotkey else { return }
+        registeredHotkey = signature
+        ([shelfHotkey, shortcutsHotkey] + recentHotkeys).compactMap { $0 }.forEach { UnregisterEventHotKey($0) }
+        shelfHotkey = registerHotkey(clip.key, mods: clip.carbonMods) { [weak self] in self?.toggleShelf(.clips) }
+        shortcutsHotkey = clip == short ? nil : registerHotkey(short.key, mods: short.carbonMods) { [weak self] in self?.toggleShelf(.shortcuts) }
+        let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0]
+        recentHotkeys = digits.enumerated().map { i, key in
+            registerHotkey(key, mods: recent.carbonMods) { if Store.shared.clips.indices.contains(i) { paste(Store.shared.clips[i]) } }
         }
         openItem?.title = "Open Clipboard (\(hotkeyLabel))"
         shortcutsItem?.title = "Open Shortcuts (\(shortcutsHotkeyLabel))"
@@ -227,7 +227,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.act = { [weak self] work in self?.hide(); DispatchQueue.main.async { work() } }
         model.onSettings = { [weak self] in self?.openSettings() }
         model.onPickColor = { [weak self] in self?.pickColor() }
-        model.$previewing.receive(on: DispatchQueue.main).sink { [weak self] p in self?.resize(preview: p) }.store(in: &bag)
+        model.$previewing.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.resize() }.store(in: &bag)
+        model.$mode.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.resize() }.store(in: &bag)
 
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             guard let self, self.panel.isKeyWindow else { return e }
@@ -244,9 +245,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         let cmd = e.modifierFlags.contains(.command), shift = e.modifierFlags.contains(.shift)
         let chars = e.charactersIgnoringModifiers?.lowercased() ?? ""
-        if e.keyCode == 48 { m.mode = m.mode == .clips ? .shortcuts : .clips; return true } // Tab
+        // A shortcut set to a plain key (Space, a letter) only counts while the search box is empty.
+        let pressed = { (s: Shortcut) in s.combo.matches(e) && (!s.combo.typesText || m.query.isEmpty) }
+        if pressed(.switchMode) { m.mode = ShelfMode.allCases[(ShelfMode.allCases.firstIndex(of: m.mode)! + 1) % ShelfMode.allCases.count]; return true }
         if m.mode == .shortcuts { return handleShortcutKey(e, cmd: cmd, chars: chars) }
+        if m.mode == .glance {
+            if e.keyCode == 53 { hide(); return true }
+            if cmd, chars == "," { openSettings(); return true }
+            return false
+        }
         let items = m.results
+        if pressed(.nextTab) { m.stepTab(1); return true }
+        if pressed(.previousTab) { m.stepTab(-1); return true }
+        if pressed(.preview) || pressed(.previewWhileSearching) { m.previewing.toggle(); return true }
+        if pressed(.undoDelete) { store.undoDelete(); return true }
+        if pressed(.favorite) { if let sel = m.selected { store.togglePin(sel.id) }; return true }
+        if pressed(.nameClip) { if let sel = m.selected { m.startNaming(.clipTitle(sel.id), initial: sel.title ?? "") }; return true }
+        if pressed(.deleteClip) {
+            store.deleteByUser(m.picked.isEmpty ? (m.selected.map { [$0] } ?? []) : m.pickedClips)
+            m.picked = []
+            return true
+        }
 
         if let n = Int(chars), (1...9).contains(n), !e.modifierFlags.contains(.control) {
             if cmd { m.selectTab(n - 1); return true }
@@ -269,38 +288,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 53:
             if m.previewing { m.previewing = false } else if !m.picked.isEmpty { m.picked = [] } else { hide() }
             return true
-        case 49 where m.query.isEmpty && !cmd:
-            m.previewing.toggle(); return true
         default: break
         }
-        guard cmd else { return false }
-        switch chars {
-        case ",": openSettings(); return true
-        case "y": m.previewing.toggle(); return true
-        case "z": store.undoDelete(); return true
-        case "p": if let sel = m.selected { store.togglePin(sel.id) }; return true
-        case "t": if let sel = m.selected { m.startNaming(.clipTitle(sel.id), initial: sel.title ?? "") }; return true
-        default:
-            if e.keyCode == 51 {
-                store.deleteByUser(m.picked.isEmpty ? (m.selected.map { [$0] } ?? []) : m.pickedClips)
-                m.picked = []
-                return true
-            }
-            return false
-        }
+        if cmd, chars == "," { openSettings(); return true }
+        return false
     }
 
     func handleShortcutKey(_ e: NSEvent, cmd: Bool, chars: String) -> Bool {
-        let m = model, items = m.toolItems
-        let sel = items.indices.contains(m.selection) ? items[m.selection] : nil
+        let m = model, items = m.toolItems, apps = m.appItems
+        // Apps come first while searching, then tools.
+        let app = apps.indices.contains(m.selection) ? apps[m.selection] : nil
+        let sel = items.indices.contains(m.selection - apps.count) ? items[m.selection - apps.count] : nil
         if let n = Int(chars), (1...9).contains(n), !cmd, m.query.isEmpty {
             if items.indices.contains(n - 1) { m.act { launch(items[n - 1]) } }
             return true
         }
         switch e.keyCode {
-        case 124, 125: m.selection = min(m.selection + 1, max(items.count - 1, 0)); return true
+        case 124, 125: m.selection = min(m.selection + 1, max(items.count + apps.count - 1, 0)); return true
         case 123, 126: m.selection = max(m.selection - 1, 0); return true
-        case 36, 76: if let sel { m.act { launch(sel) } }; return true
+        case 36, 76: if let sel { m.act { launch(sel) } } else if let app { m.act { openApp(app) } }; return true
         case 53: if !m.query.isEmpty { m.query = "" } else { hide() }; return true
         case 51 where cmd && m.query.isEmpty: if let sel { ToolStore.shared.removeShortcut(sel.id) }; return true
         default: break
@@ -309,10 +315,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return false
     }
 
-    func resize(preview: Bool) {
+    func resize() {
         guard panel != nil else { return }
         var f = panel.frame
-        let h = shelfSize.height + (preview ? previewHeight : 0)
+        let h = shelfSize.height + (model.previewing && model.mode == .clips ? previewHeight : 0) + (model.mode == .glance ? glanceExtra : 0)
         f.origin.y = f.maxY - h
         f.size.height = h
         panel.setFrame(f, display: true)
@@ -330,6 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.picked = []
         model.dragging = nil
         model.trusted = AXIsProcessTrusted()
+        InstalledApps.shared.refresh()
         onboarding.triedShortcut = true
         panel.hasShadow = UserDefaults.standard.bool(forKey: "lightShelf")
         placeAtTop()
@@ -386,12 +393,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if panel?.isVisible == true { hide() }
         let s = NSColorSampler()
         sampler = s
+        toast("Click anywhere to pick a color · Esc cancels", symbol: "eyedropper")
         s.show { [weak self] picked in
             self?.sampler = nil
-            guard let c = picked?.usingColorSpace(.sRGB) else { return }
+            guard let c = picked?.usingColorSpace(.sRGB) else { return toast("Color picker closed", symbol: "eyedropper") }
             let v: RGB = (Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
             Store.shared.add(Clip(kind: .color, text: hex(v), app: "Color Picker", bundle: "com.apple.DigitalColorMeter"))
             if let clip = Store.shared.clips.first { write(clip, plain: false) } // ready to ⌘V
+            toast("Copied \(hex(v)) — ⌘V to paste", symbol: "eyedropper.full")
         }
     }
 
@@ -531,7 +540,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if env["MOCK_QUEUE"] != nil { PasteQueue.shared.items = Array(s.clips.prefix(3)); PasteQueue.shared.active = true }
         if env["MOCK_UNDO"] != nil { s.undoAvailable = true }
         if env["MOCK_NAMING"] != nil { model.startNaming(.newCollection(nil)) }
-        if env["MOCK_MODE"] == "shortcuts" { model.mode = .shortcuts; model.query = env["MOCK_QUERY"] ?? "" }
+        if env["MOCK_MODE"] == "glance" { model.mode = .glance; mockSong() }
+        if env["MOCK_MODE"] == "shortcuts" { model.mode = .shortcuts; model.query = env["MOCK_QUERY"] ?? ""; InstalledApps.shared.refresh() }
+        if env["MOCK_WHITE"] != nil { // a plain white page behind the shelf
+            let w = NSWindow(contentRect: NSScreen.main!.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            w.backgroundColor = .white
+            w.orderFrontRegardless()
+            mockBackdrop = w
+        }
         placeAtTop()
         panel.hasShadow = UserDefaults.standard.bool(forKey: "lightShelf")
         panel.makeKeyAndOrderFront(nil)
@@ -539,6 +555,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.previewing = env["MOCK_PREVIEW"] != nil
         // MOCK_SPACE: press Space after the shelf is already on screen, like a real user.
         if env["MOCK_SPACE"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.model.previewing.toggle() } }
+        if env["MOCK_ADDTOOL"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.model.addingTool = true } }
         NSApp.activate()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { print(self.panel.windowNumber); fflush(stdout) }
     }

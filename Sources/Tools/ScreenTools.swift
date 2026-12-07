@@ -1,4 +1,4 @@
-// Screen tools: Text from Screen (drag over anything, get its text), Window Snap (⌃⌥ + arrows and letters
+// Screen tools: Text from Screen (drag over anything, get its text), Window Snap (⌃⌥, or as set, + arrows and letters
 // move the front window to halves, thirds, quarters), and Scrolling Screenshot (pick an area; Stash scrolls it and
 // stitches one tall image).
 import AppKit
@@ -15,7 +15,7 @@ let screenTools: [Tool] = [
          summary: "Capture a whole web page or chat as one tall image", keywords: "long full page scroll capture stitch",
          quick: { ScrollCapture.shared.start() }, view: { AnyView(ScrollCaptureTool()) }),
     Tool(id: "window-snap", name: "Window Snap", category: .mac, symbol: "rectangle.split.2x1",
-         summary: "Snap windows to halves, thirds and corners with ⌃⌥ shortcuts", keywords: "window manager tile resize rectangle magnet split arrange",
+         summary: "Snap windows to halves, thirds and corners from the keyboard", keywords: "window manager tile resize rectangle magnet split arrange",
          view: { AnyView(WindowSnapTool()) }),
 ]
 
@@ -26,11 +26,14 @@ final class ScreenText: ObservableObject {
     @Published var last = ""
 }
 
-func recognizeText(_ url: URL) -> String {
+func recognizeText(_ url: URL) -> String { recognizeText(VNImageRequestHandler(url: url)) }
+func recognizeText(_ image: CGImage) -> String { recognizeText(VNImageRequestHandler(cgImage: image)) }
+
+private func recognizeText(_ handler: VNImageRequestHandler) -> String {
     let req = VNRecognizeTextRequest()
     req.recognitionLevel = .accurate
     req.usesLanguageCorrection = true
-    try? VNImageRequestHandler(url: url).perform([req])
+    try? handler.perform([req])
     return (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n") // one line per line on screen
 }
 
@@ -116,6 +119,7 @@ final class WindowSnap: ObservableObject {
         didSet { UserDefaults.standard.set(enabled, forKey: "windowSnapKeys"); register() }
     }
     private var refs: [EventHotKeyRef] = []
+    private var registeredMods = -1
     private var lastApp: NSRunningApplication? // the app to snap when you click a position in Stash's own window
 
     func start() {
@@ -124,13 +128,19 @@ final class WindowSnap: ObservableObject {
         }
         lastApp = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 }
         register()
+        // The modifiers are set in Settings.
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            if self?.registeredMods != Shortcut.windowSnap.combo.carbonMods { self?.register() }
+        }
     }
 
     private func register() {
         refs.forEach { UnregisterEventHotKey($0) }
         refs = []
+        let mods = Shortcut.windowSnap.combo.carbonMods
+        registeredMods = mods
         guard enabled else { return }
-        for s in snaps { if let r = registerHotkey(s.key, mods: controlKey | optionKey, { [weak self] in self?.snap(s) }) { refs.append(r) } }
+        for s in snaps { if let r = registerHotkey(s.key, mods: mods, { [weak self] in self?.snap(s) }) { refs.append(r) } }
     }
 
     func snap(_ s: Snap) {
@@ -189,7 +199,7 @@ struct WindowSnapTool: View {
                                 VStack(spacing: 6) {
                                     SnapDiagram(frac: s.frac).frame(width: 54, height: 34)
                                     Text(s.name).font(.system(size: 10.5, weight: .medium)).lineLimit(1)
-                                    Text("⌃⌥\(s.keyLabel)").font(.system(size: 10)).foregroundStyle(.secondary)
+                                    Text(Shortcut.windowSnap.label + s.keyLabel).font(.system(size: 10)).foregroundStyle(.secondary)
                                 }
                                 .frame(maxWidth: .infinity).padding(.vertical, 10)
                                 .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
@@ -202,7 +212,7 @@ struct WindowSnapTool: View {
                 CardBox {
                     VStack(alignment: .leading, spacing: 10) {
                         Toggle("Keyboard shortcuts", isOn: $ws.enabled)
-                        Text("⌃⌥ with an arrow, Return or a letter snaps the front window, on whichever screen it's on.")
+                        Text("\(Shortcut.windowSnap.label) with an arrow, Return or a letter snaps the front window, on whichever screen it's on. Change the modifier keys in Settings.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }

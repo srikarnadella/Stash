@@ -2,7 +2,7 @@
 
 # Stash
 
-Clipboard history, a Shortcuts shelf, a live notch and a toolbox of 51 tools for macOS — all local. No accounts, no uploads; nothing leaves your Mac (the exceptions: the Network Speed Test uses Apple's built-in `networkQuality`, Download Video fetches the link you give it, and Spotify album art comes from Spotify).
+Clipboard history, a Shortcuts shelf, a live notch and a toolbox of 53 tools for macOS — all local. No accounts, no uploads; nothing leaves your Mac (the exceptions: the Network Speed Test uses Apple's built-in `networkQuality`, Download Video fetches the link you give it, and Spotify album art comes from Spotify).
 
 ![The shelf in Clipboard mode](docs/screenshots/shelf-clipboard.png)
 
@@ -22,9 +22,12 @@ Clipboard history, a Shortcuts shelf, a live notch and a toolbox of 51 tools for
 | Shortcut | Opens |
 |---|---|
 | ⌃⌘V | **Clipboard** — everything you've copied: text, links, images (searchable by the text inside them), files, colors |
-| ⌃⌘B | **Shortcuts** — your chosen tools as tiles; 1–9 runs one (any letter or Space works, set in Settings) |
-| Tab | switches between the two |
+| ⌃⌘B | **Shortcuts** — your chosen tools as tiles; 1–9 runs one. Type to search every tool *and* your apps: matching apps come first, so `vscode` ↩ opens VS Code |
+| Tab | cycles Clipboard → Shortcuts → **Glance** (the notch panel: song, next meeting, timers, file tray) |
+| ⌘← ⌘→ | changes Clipboard tab (Favorites, History, kinds, collections) |
 | ⌃⌘1…⌃⌘0 | pastes a recent clip without opening anything |
+
+Every shortcut, in any app or inside the shelf, can be changed in **Settings → Keyboard shortcuts**: click it and press the keys you want.
 
 Clipboard extras: search filters (`app:safari type:image today >1w`), favorites and colored collections, titles, ⌘-click multi-paste, a paste queue, Quick Look (Space), text/color/image transforms, undo delete (⌘Z). Copies that password managers mark as secret are never saved.
 
@@ -34,9 +37,11 @@ Shortcuts tiles are yours to arrange: right-click → **Customize Tile…** to m
 
 ![Shortcuts with the music player](docs/screenshots/shelf-player.png)
 
-**The notch** comes alive: album art and levels beside it while music plays, a running timer, and a moment of volume or charging as they change. Hover it for the song with progress and controls, your next meeting, quick timers, and a file tray you can drag files onto and AirDrop from. Each part can be turned off in Settings.
+**The notch** comes alive: album art and levels beside it while music plays, a running timer, and a moment of volume or charging as they change. Hover it for the song with progress and controls, your next meeting, quick timers, and a file tray you can drag files onto and AirDrop from. The same panel is the shelf's **Glance** tab. Double-click the tray (or click **+**) to pick several files in Finder. Right-click a PDF, Word or PowerPoint file in the tray, or a copied one in Clipboard, for **Copy as Markdown**. Each part can be turned off in Settings.
 
 ![The notch panel](docs/screenshots/notch-panel.png)
+
+![The Glance tab](docs/screenshots/shelf-glance.png)
 
 **The main window** (menu-bar icon → Open Stash, or open the app from Spotlight/Finder) holds every tool. Drag any tool onto the shelf to add it to Shortcuts. Every tool is also searchable in Spotlight (⌘Space → "compress pdf").
 
@@ -47,8 +52,8 @@ Shortcuts tiles are yours to arrange: right-click → **Customize Tile…** to m
 | Video | Download Video, Record Screen, Screen + Camera, Camera Mirror, Video to GIF, Compress Video |
 | Audio | Record Audio, Extract Audio, Convert Audio |
 | Images | Screenshot, Text from Screen, Scrolling Screenshot, Convert, Compress, Rotate & Flip, Remove Metadata, Color Picker |
-| Docs | PDF ↔ Word, Merge, Organize, Extract/Delete Pages, Split, PDF to Images, Markdown to PDF, PowerPoint to PDF, Sign, Compress PDF |
-| Files | Find Duplicates, Zip & Unzip, Organize Downloads |
+| Docs | PDF ↔ Word, Convert to Markdown (PDF, Word, PowerPoint), Merge, Organize, Extract/Delete Pages, Split, PDF to Images, Markdown to PDF, PowerPoint to PDF, Sign, Compress PDF |
+| Files | Find Duplicates, Zip & Unzip, Organize Downloads, File Tray |
 | Mac | Network/Disk Speed Test, Display Control, Clipboard History, Battery Health, Clean Keyboard, Fix "App Is Damaged", Storage Explorer, Stay Awake, Wi-Fi QR Code, Uninstall App, Eject Disks, Window Snap (⌃⌥ arrows and letters) |
 | Developer | JSON Formatter, Clean Links, Password Generator, Time Converter, CSV ↔ JSON, Hash Generator |
 
