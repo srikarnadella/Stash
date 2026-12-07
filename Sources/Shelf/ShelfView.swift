@@ -391,7 +391,7 @@ struct PickerView: View {
     var body: some View {
         let items = m.results
         VStack(alignment: .leading, spacing: 12) {
-            searchRow
+            searchRow.frame(height: 36) // same height on every tab, never squeezed by a taller body (Glance)
             pillRow
             if m.mode == .shortcuts {
                 ShortcutsRow(m: m)

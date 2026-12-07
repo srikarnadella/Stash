@@ -317,6 +317,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         f.origin.y = f.maxY - h
         f.size.height = h
         panel.setFrame(f, display: true)
+        // The field editor keeps its old spot when the window changes height (Glance is taller): re-seat it.
+        if let tv = panel.firstResponder as? NSTextView, let tf = tv.delegate as? NSTextField {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.panel.makeFirstResponder(nil); self.panel.makeFirstResponder(tf); tf.currentEditor()?.selectedRange = NSRange(location: tf.stringValue.count, length: 0) }
+        }
     }
 
     @objc func show() { show(mode: .clips) }
