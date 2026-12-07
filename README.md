@@ -2,7 +2,7 @@
 
 # Stash
 
-Clipboard history, a Shortcuts shelf and a toolbox of 47 tools for macOS — all local. No accounts, no uploads; nothing leaves your Mac (the one exception is the Network Speed Test, which uses Apple's built-in `networkQuality`).
+Clipboard history, a Shortcuts shelf, a live notch and a toolbox of 51 tools for macOS — all local. No accounts, no uploads; nothing leaves your Mac (the exceptions: the Network Speed Test uses Apple's built-in `networkQuality`, Download Video fetches the link you give it, and Spotify album art comes from Spotify).
 
 ![The shelf in Clipboard mode](docs/screenshots/shelf-clipboard.png)
 
@@ -22,7 +22,7 @@ Clipboard history, a Shortcuts shelf and a toolbox of 47 tools for macOS — all
 | Shortcut | Opens |
 |---|---|
 | ⌃⌘V | **Clipboard** — everything you've copied: text, links, images (searchable by the text inside them), files, colors |
-| ⌃⌘B | **Shortcuts** — your chosen tools as tiles; 1–9 runs one |
+| ⌃⌘B | **Shortcuts** — your chosen tools as tiles; 1–9 runs one (any letter or Space works, set in Settings) |
 | Tab | switches between the two |
 | ⌃⌘1…⌃⌘0 | pastes a recent clip without opening anything |
 
@@ -30,18 +30,26 @@ Clipboard extras: search filters (`app:safari type:image today >1w`), favorites 
 
 ![The shelf in Shortcuts mode](docs/screenshots/shelf-shortcuts.png)
 
+Shortcuts tiles are yours to arrange: right-click → **Customize Tile…** to make one wide, rename it, recolour it or change its icon. While Music or Spotify plays, a player tile joins the row (album art, vinyl or waves; drag it anywhere, or hide it).
+
+![Shortcuts with the music player](docs/screenshots/shelf-player.png)
+
+**The notch** comes alive: album art and levels beside it while music plays, a running timer, and a moment of volume or charging as they change. Hover it for the song with progress and controls, your next meeting, quick timers, and a file tray you can drag files onto and AirDrop from. Each part can be turned off in Settings.
+
+![The notch panel](docs/screenshots/notch-panel.png)
+
 **The main window** (menu-bar icon → Open Stash, or open the app from Spotlight/Finder) holds every tool. Drag any tool onto the shelf to add it to Shortcuts. Every tool is also searchable in Spotlight (⌘Space → "compress pdf").
 
 ![Main window](docs/screenshots/main-home.png)
 
 | Category | Tools |
 |---|---|
-| Video | Download Video, Record Screen, Screen + Camera, Video to GIF, Compress Video |
+| Video | Download Video, Record Screen, Screen + Camera, Camera Mirror, Video to GIF, Compress Video |
 | Audio | Record Audio, Extract Audio, Convert Audio |
-| Images | Screenshot, Convert, Compress, Rotate & Flip, Remove Metadata, Color Picker |
+| Images | Screenshot, Text from Screen, Scrolling Screenshot, Convert, Compress, Rotate & Flip, Remove Metadata, Color Picker |
 | Docs | PDF ↔ Word, Merge, Organize, Extract/Delete Pages, Split, PDF to Images, Markdown to PDF, PowerPoint to PDF, Sign, Compress PDF |
 | Files | Find Duplicates, Zip & Unzip, Organize Downloads |
-| Mac | Network/Disk Speed Test, Display Control, Clipboard History, Battery Health, Clean Keyboard, Fix "App Is Damaged", Storage Explorer, Stay Awake, Wi-Fi QR Code, Uninstall App, Eject Disks |
+| Mac | Network/Disk Speed Test, Display Control, Clipboard History, Battery Health, Clean Keyboard, Fix "App Is Damaged", Storage Explorer, Stay Awake, Wi-Fi QR Code, Uninstall App, Eject Disks, Window Snap (⌃⌥ arrows and letters) |
 | Developer | JSON Formatter, Clean Links, Password Generator, Time Converter, CSV ↔ JSON, Hash Generator |
 
 ![Screen + Camera tool](docs/screenshots/tool-screen-camera.png)
@@ -56,7 +64,7 @@ Requires macOS 15+ and the Xcode command-line tools (`xcode-select --install`). 
 ./build.sh dmg        # builds a universal app and packages build/Stash.dmg for sharing
 ```
 
-On first launch, grant **Accessibility** (System Settings → Privacy & Security) so Stash can paste for you. Some tools ask for more when first used: Screen Recording, Camera, Microphone, Location (for the Wi-Fi network name), and control of Keynote.
+On first launch, grant **Accessibility** (System Settings → Privacy & Security) so Stash can paste for you. Some tools ask for more when first used: Screen Recording, Camera, Microphone, Location (for the Wi-Fi network name), Calendar (next meeting in the notch), and control of Keynote, Music or Spotify.
 
 Optional: `brew install yt-dlp` lets Download Video handle YouTube and similar sites (direct video links work without it).
 
@@ -68,10 +76,10 @@ Optional: `brew install yt-dlp` lets Download Video handle YouTube and similar s
 
 | Command | What it checks |
 |---|---|
-| `build/Stash.app/Contents/MacOS/Stash --selftest` | Logic: clip storage, search filters, colors, text transforms, Shortcuts list, layouts (runs on every build) |
+| `build/Stash.app/Contents/MacOS/Stash --selftest` | Logic: clip storage, search filters, colors, text transforms, Shortcuts list and tile looks, layouts, scrolling-screenshot stitching, window snap positions (runs on every build) |
 | `… --toolcheck` | Real file pipelines on generated samples: image/PDF/Word/Markdown/audio/video/GIF/zip conversions and the Screen + Camera compositor |
 | `… --spotlightcheck` | Tools are indexed and findable in Spotlight |
-| `… --mock` | Sample data for screenshots (`MOCK_MAIN=home`, `MOCK_MODE=shortcuts`, …; see `runMock` in `AppDelegate.swift`). Nothing is saved |
+| `… --mock` | Sample data for screenshots (`MOCK_MAIN=home`, `MOCK_MODE=shortcuts`, `MOCK_PLAYER=1`, `MOCK_NOTCH=open`, …; see `runMock` in `AppDelegate.swift`). Nothing is saved |
 
 All checks work in temp folders and never touch your real history or settings.
 
@@ -82,7 +90,7 @@ Sources/
   main.swift          entry point
   App/                app delegate, menus, settings, onboarding, Spotlight
   Clipboard/          clip model, SQLite store, clipboard watcher, pasting, hotkeys
-  Shelf/              the shelf UI and Shortcuts mode
+  Shelf/              the shelf UI, Shortcuts mode, the music player and the live notch
   Tools/              tool kit (shared UI), main window, and the tools by category
   Checks/             --selftest and --toolcheck
 Design/icon.swift     draws the app icon (build.sh turns it into AppIcon.icns)

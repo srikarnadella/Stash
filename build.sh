@@ -46,15 +46,16 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleExecutable</key><string>Stash</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>3.0</string>
-  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleShortVersionString</key><string>3.1</string>
+  <key>CFBundleVersion</key><string>6</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
   <key>NSCameraUsageDescription</key><string>Stash uses the camera only for Screen + Camera recordings, and only while that tool is open or recording.</string>
   <key>NSMicrophoneUsageDescription</key><string>Stash records audio only when you use Record Audio or turn on the microphone in a screen recording.</string>
   <key>NSLocationUsageDescription</key><string>macOS only tells apps your Wi-Fi network's name with Location access. Stash uses it for Wi-Fi QR Code and never stores your location.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>macOS only tells apps your Wi-Fi network's name with Location access. Stash uses it for Wi-Fi QR Code and never stores your location.</string>
-  <key>NSAppleEventsUsageDescription</key><string>Stash asks Keynote to export slides to PDF, and Finder to move admin-installed apps to the Trash when you uninstall them.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>Stash shows your next meeting in the notch. Events never leave your Mac.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Stash asks Keynote to export slides to PDF, Finder to move admin-installed apps to the Trash when you uninstall them, and Music or Spotify to show what's playing.</string>
 </dict></plist>
 EOF
 

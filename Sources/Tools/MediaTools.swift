@@ -27,6 +27,8 @@ let videoTools: [Tool] = [
     Tool(id: "screen-camera", name: "Screen + Camera", category: .video, symbol: "rectangle.inset.bottomright.filled",
          summary: "Record your screen with your camera in a corner or side by side", keywords: "zoom webcam facecam loom picture in picture presentation",
          quick: { CameraScreenRecorder.shared.toggle() }, view: { AnyView(ScreenCameraTool()) }),
+    Tool(id: "camera-mirror", name: "Camera Mirror", category: .video, symbol: "person.crop.square", summary: "Check yourself on camera before a call",
+         keywords: "webcam mirror selfie facetime zoom meeting look camera preview", quick: { CameraMirror.shared.toggle() }, view: { AnyView(CameraMirrorTool()) }),
     Tool(id: "video-gif", name: "Video to GIF", category: .video, symbol: "photo.stack", summary: "Turn a clip into an animated GIF",
          keywords: "gif animation convert", view: { AnyView(VideoToGIFTool()) }),
     Tool(id: "compress-video", name: "Compress Video", category: .video, symbol: "arrow.down.right.and.arrow.up.left", summary: "Shrink videos while keeping them looking good",

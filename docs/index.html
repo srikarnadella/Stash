@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stash — clipboard history and 47 tools for your Mac</title>
+<title>Stash — clipboard history and 51 tools for your Mac</title>
 <meta name="description" content="Stash is a free Mac app that keeps everything you copy and 47 everyday tools in a shelf that drops from the top of your screen. Nothing leaves your Mac.">
-<meta property="og:title" content="Stash — clipboard history and 47 tools for your Mac">
+<meta property="og:title" content="Stash — clipboard history and 51 tools for your Mac">
 <meta property="og:description" content="Everything you copy and 47 everyday tools, one keystroke away. Free, local, open source.">
 <meta property="og:image" content="screenshots/shelf-clipboard.png">
 <link rel="icon" href="screenshots/icon.png">
@@ -307,6 +307,7 @@ section { scroll-margin-top: 72px; }
     <a class="brand" href="#top"><img src="screenshots/icon.png" alt="" width="28" height="28">Stash</a>
     <ul class="nav__links">
       <li><a href="#clipboard">Clipboard</a></li>
+      <li><a href="#notch">Notch</a></li>
       <li><a href="#tools">Tools</a></li>
       <li><a href="#privacy">Privacy</a></li>
       <li><a href="#install">Install</a></li>
@@ -373,10 +374,18 @@ section { scroll-margin-top: 72px; }
       <figure class="is-on" data-title="The shelf" data-text="Clipboard and Shortcuts in one shelf; Tab switches between them. Images are searchable by the words inside them, and 1 to 9 runs a tool.">
         <img src="screenshots/shelf-clipboard.png" alt="The Stash shelf in Clipboard mode, showing copied text, a link, a color, an image and JSON" width="1600" height="452">
         <img src="screenshots/shelf-shortcuts.png" alt="The Stash shelf in Shortcuts mode with Color Picker, Stay Awake, Word to PDF and Display Control tiles" width="1600" height="452" loading="lazy"></figure>
+      <figure data-title="Your music, in the middle" data-text="Whatever's playing in Music or Spotify sits among your Shortcuts, with controls. Show it as album art, a spinning record or sound waves.">
+        <img src="screenshots/shelf-player.png" alt="The Shortcuts shelf with a music player tile showing a spinning vinyl record, the song title and playback controls" width="1600" height="452" loading="lazy"></figure>
+      <figure data-title="The notch, put to work" data-text="Hover the notch for the song playing, your next meeting, a quick timer and a tray for files you want to keep handy or AirDrop.">
+        <img src="screenshots/notch-panel.png" alt="The panel that drops down from the notch, with a song and progress bar, the next meeting, a running timer and three files in a tray" width="1360" height="364" loading="lazy" style="background: linear-gradient(160deg, #39405a, #1b2433); padding: 0 6% 5%; box-sizing: border-box"></figure>
+      <figure data-title="Tiles your way" data-text="Make any Shortcut wide, rename it, recolour it or give it a new icon. Drag the music player wherever you want it.">
+        <img src="screenshots/shelf-tiles.png" alt="The Shortcuts shelf with a wide pink tile named Grab a Colour, a purple Stay Awake tile and a one-slot music player" width="1600" height="452" loading="lazy"></figure>
       <figure data-title="Every tool, one window" data-text="Open Stash from the menu bar or Spotlight. Every tool is sorted by what it works on, and drags straight onto the shelf.">
         <img src="screenshots/main-home.png" alt="The Stash main window with tool categories, recent tools and the Shortcuts list" width="1600" height="1114" loading="lazy"></figure>
       <figure data-title="Screen + Camera" data-text="Record your screen with your camera in a corner or side by side, and change the layout while you record.">
         <img src="screenshots/tool-screen-camera.png" alt="The Screen + Camera tool with a layout panel and a round camera bubble in the corner" width="1600" height="1114" loading="lazy"></figure>
+      <figure data-title="Window Snap" data-text="Control and Option with an arrow or a letter sends the front window to a half, a third or a corner, on whichever screen it's on.">
+        <img src="screenshots/tool-window-snap.png" alt="The Window Snap tool with a grid of fifteen window positions and their keyboard shortcuts" width="1600" height="1114" loading="lazy"></figure>
     </div>
   </section>
 
@@ -434,9 +443,31 @@ section { scroll-margin-top: 72px; }
     </div>
   </section>
 
+  <section class="tools wrap" id="notch" aria-labelledby="notch-title">
+    <div class="tools__head" data-reveal>
+      <h2 id="notch-title">Your notch, put to work.</h2>
+      <p class="lead muted">The black bar at the top of your screen does nothing all day. Stash gives it a job, and gets out of the way when there's nothing to show.</p>
+    </div>
+    <div class="tools__cols">
+      <div class="group" style="--c:var(--audio)" data-reveal><h3>While music plays</h3><ul>
+        <li><b>Album art and levels</b><span>beside the notch, in the album's colours</span></li>
+        <li><b>A player in Shortcuts</b><span>album art, vinyl or waves</span></li>
+        <li><b>Play, pause, skip</b><span>Music and Spotify</span></li></ul></div>
+      <div class="group" style="--c:var(--files)" data-reveal><h3>Hover the notch</h3><ul>
+        <li><b>File tray</b><span>drag files on, drag them off later</span></li>
+        <li><b>AirDrop</b><span>everything in the tray at once</span></li>
+        <li><b>Next meeting</b><span>with a countdown</span></li>
+        <li><b>Timers</b><span>5, 15 or 25 minutes, one click</span></li></ul></div>
+      <div class="group" style="--c:var(--mac)" data-reveal><h3>At a glance</h3><ul>
+        <li><b>Volume</b><span>a level bar as you change it</span></li>
+        <li><b>Charging</b><span>battery percent when you plug in</span></li>
+        <li><b>Camera Mirror</b><span>check yourself before a call</span></li></ul></div>
+    </div>
+  </section>
+
   <section class="tools wrap" id="tools" aria-labelledby="tools-title">
     <div class="tools__head" data-reveal>
-      <h2 id="tools-title">47 tools. Zero browser tabs.</h2>
+      <h2 id="tools-title">51 tools. Zero browser tabs.</h2>
       <p class="lead muted">The jobs you used to search the web for, done on your Mac. Every one is in Spotlight too: press <kbd>⌘Space</kbd> and type “compress pdf”.</p>
     </div>
     <div class="tools__cols" id="tool-list"></div>
@@ -448,7 +479,7 @@ section { scroll-margin-top: 72px; }
       <div class="letter" data-reveal>
         <p class="lead">Your clipboard holds the most private things you handle all day: messages, addresses, codes, drafts. So Stash keeps them where they already are.</p>
         <p>There is no account to make and no server to send anything to. Your clips live in a small database in your Library folder, and tool results go to your Downloads folder. <mark>Every tool runs on your Mac</mark>, using frameworks that ship with macOS.</p>
-        <p>The one exception is the Network Speed Test, which has to reach the internet to measure it; it uses Apple's own built-in <b>networkQuality</b>. Download Video fetches the link you give it, and nothing else.</p>
+        <p>The one exception is the Network Speed Test, which has to reach the internet to measure it; it uses Apple's own built-in <b>networkQuality</b>. Download Video fetches the link you give it, and when Spotify is playing, its album art comes from Spotify's own image server. Nothing else.</p>
         <p>Copies your password manager marks as secret are never saved. And because Stash is open source, you don't have to take any of this on trust: every line is on GitHub.</p>
         <p class="sign">Free, local, yours.</p>
       </div>
@@ -533,6 +564,7 @@ section { scroll-margin-top: 72px; }
     <nav class="t t--nav" aria-label="Footer">
       <ul>
         <li><a href="#clipboard">Clipboard</a></li>
+        <li><a href="#notch">Notch</a></li>
         <li><a href="#tools">Tools</a></li>
         <li><a href="#privacy">Privacy</a></li>
         <li><a href="#install">Install</a></li>
@@ -540,7 +572,7 @@ section { scroll-margin-top: 72px; }
       </ul>
     </nav>
     <div class="t t--meta">
-      <p>Version 3.0</p>
+      <p>Version 3.1</p>
       <p class="small muted">macOS 15 or later<br>Apple silicon and Intel</p>
     </div>
     <div class="t t--gh">
@@ -694,12 +726,12 @@ renderMini();
 
 /* ---------- Tools ---------- */
 const TOOLS = {
-  Video: ['video', [['Download Video', 'Save a video from a link'], ['Record Screen', 'Record your screen to a video file'], ['Screen + Camera', 'Your screen with your camera on top'], ['Video to GIF', 'Turn a clip into an animated GIF'], ['Compress Video', 'Smaller files that still look good']]],
+  Video: ['video', [['Download Video', 'Save a video from a link'], ['Record Screen', 'Record your screen to a video file'], ['Screen + Camera', 'Your screen with your camera on top'], ['Camera Mirror', 'Check yourself before a call'], ['Video to GIF', 'Turn a clip into an animated GIF'], ['Compress Video', 'Smaller files that still look good']]],
   Audio: ['audio', [['Record Audio', 'Record from your microphone'], ['Extract Audio', 'Pull the sound out of a video'], ['Convert Audio', 'M4A, WAV, AIFF and Apple Lossless']]],
-  Images: ['images', [['Screenshot', 'An area, a window or the whole screen'], ['Convert Images', 'PNG, JPEG, HEIC, TIFF, GIF and BMP'], ['Compress Images', 'Make photos smaller for sharing'], ['Rotate & Flip', 'Turn or mirror images in bulk'], ['Remove Metadata', 'Strip location, camera and date'], ['Color Picker', 'Pick any color on screen']]],
+  Images: ['images', [['Screenshot', 'An area, a window or the whole screen'], ['Convert Images', 'PNG, JPEG, HEIC, TIFF, GIF and BMP'], ['Compress Images', 'Make photos smaller for sharing'], ['Rotate & Flip', 'Turn or mirror images in bulk'], ['Remove Metadata', 'Strip location, camera and date'], ['Color Picker', 'Pick any color on screen'], ['Text from Screen', 'Copy the text in any part of the screen'], ['Scrolling Screenshot', 'A whole page as one tall image']]],
   Docs: ['docs', [['PDF to Word', 'An editable Word document'], ['Word to PDF', 'Word, RTF, ODT or HTML'], ['Merge PDFs', 'PDFs and images into one'], ['Organize PDF', 'Reorder, rotate and remove pages'], ['Extract Pages', 'Chosen pages as a new PDF'], ['Delete Pages', 'Remove pages from a PDF'], ['Split PDF', 'Into pages or page ranges'], ['PDF to Images', 'Every page as PNG or JPEG'], ['Markdown to PDF', 'Nicely typeset .md files'], ['PowerPoint to PDF', 'PPTX and Keynote slides'], ['Sign PDF', 'Draw or type your signature'], ['Compress PDF', 'Shrink PDFs for email']]],
   Files: ['files', [['Find Duplicates', 'Clear identical files'], ['Zip & Unzip', 'Make a .zip, or open one'], ['Organize Downloads', 'Sort Downloads into folders']]],
-  Mac: ['mac', [['Clipboard History', 'Everything you copied, in the shelf'], ['Network Speed Test', 'Download, upload, responsiveness'], ['Disk Speed Test', 'How fast your drives read and write'], ['Display Control', 'Brightness and resolution'], ['Battery Health', 'Capacity, cycles, temperature'], ['Clean Keyboard', 'Lock the keys to wipe them'], ['Fix “App Is Damaged”', 'Open apps macOS wrongly blocks'], ['Storage Explorer', "See what's filling your disk"], ['Stay Awake', 'Keep your Mac from sleeping'], ['Wi-Fi QR Code', 'Share your Wi-Fi with a code'], ['Uninstall App', 'An app and its leftovers'], ['Eject Disks', 'Every external drive at once']]],
+  Mac: ['mac', [['Clipboard History', 'Everything you copied, in the shelf'], ['Network Speed Test', 'Download, upload, responsiveness'], ['Disk Speed Test', 'How fast your drives read and write'], ['Display Control', 'Brightness and resolution'], ['Battery Health', 'Capacity, cycles, temperature'], ['Clean Keyboard', 'Lock the keys to wipe them'], ['Fix “App Is Damaged”', 'Open apps macOS wrongly blocks'], ['Storage Explorer', "See what's filling your disk"], ['Stay Awake', 'Keep your Mac from sleeping'], ['Wi-Fi QR Code', 'Share your Wi-Fi with a code'], ['Uninstall App', 'An app and its leftovers'], ['Eject Disks', 'Every external drive at once'], ['Window Snap', 'Halves, thirds and corners from the keyboard']]],
   Developer: ['developer', [['JSON Formatter', 'Pretty-print and validate'], ['Clean Links', 'Strip tracking junk'], ['Password Generator', 'Passwords and passphrases'], ['Time Converter', 'Unix time ↔ dates and zones'], ['CSV ↔ JSON', 'Spreadsheets to JSON and back'], ['Hash Generator', 'MD5, SHA-1, SHA-256, SHA-512']]],
 };
 $('#tool-list').innerHTML = Object.entries(TOOLS).map(([cat, [key, list]]) =>
@@ -717,7 +749,9 @@ steps[0].classList.add('is-on');
 const FAQ = [
   ['Is Stash really free?', ['Yes. No trial, no subscription, no account. It is open source, so you can read and build every line yourself.']],
   ['Why does macOS say it can’t verify Stash?', ['Apple only skips that warning for apps signed with a paid developer certificate and checked by Apple. Stash isn’t, yet. Open System Settings → Privacy & Security and click Open Anyway; you only do it once.']],
-  ['Does anything I copy leave my Mac?', ['No. Your history stays in ~/Library/Application Support/Stash. Only the Network Speed Test and Download Video reach the internet, and only when you run them.']],
+  ['Does anything I copy leave my Mac?', ['No. Your history stays in ~/Library/Application Support/Stash. Only the Network Speed Test and Download Video reach the internet, and only when you run them. When Spotify is playing, the album art is loaded from Spotify.']],
+  ['What does it show in the notch?', ['While Music or Spotify plays: the album art and moving levels. Hover the notch for the song, your next meeting, timers and a file tray. Volume and charging show up for a moment as they change.', 'Each part can be turned off in Settings. On a Mac without a notch, it sits at the top centre of the screen.']],
+  ['Why does it ask to control Music or Spotify, or for my calendar?', ['To show what is playing and let you play, pause and skip from the shelf and the notch. Calendar access is only asked for when you click Show my calendar, and your events never leave your Mac.']],
   ['Will it save my passwords?', ['No. Copies that password managers mark as secret are skipped and never stored.']],
   ['Which Macs does it run on?', ['Any Mac with macOS 15 Sequoia or later, Apple silicon or Intel.']],
   ['Why does it want Accessibility?', ['So it can paste the clip you pick into the app you were using. Without it Stash still copies; you press ⌘V yourself.']],

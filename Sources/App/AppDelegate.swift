@@ -36,6 +36,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.mainMenu = makeMainMenu()
         if isMock { return runMock() }
         setupPanel()
+        Notch.shared.start()
+        WindowSnap.shared.start()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = menuBarGlyph()
@@ -183,9 +185,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let d = UserDefaults.standard
         let mods = hotkeyMods[min(d.integer(forKey: "hotkeyMods"), hotkeyMods.count - 1)].flags
         let clipLetter = d.string(forKey: "hotkeyLetter") ?? "v", shortLetter = d.string(forKey: "shortcutsLetter") ?? "b"
-        shelfHotkey = registerHotkey(Int(keyCode(for: clipLetter)), mods: mods) { [weak self] in self?.toggleShelf(.clips) }
+        shelfHotkey = registerHotkey(hotkeyCode(clipLetter, fallback: kVK_ANSI_V), mods: mods) { [weak self] in self?.toggleShelf(.clips) }
         if shortLetter != clipLetter {
-            shortcutsHotkey = registerHotkey(Int(keyCode(for: shortLetter, fallback: kVK_ANSI_B)), mods: mods) { [weak self] in self?.toggleShelf(.shortcuts) }
+            shortcutsHotkey = registerHotkey(hotkeyCode(shortLetter, fallback: kVK_ANSI_B), mods: mods) { [weak self] in self?.toggleShelf(.shortcuts) }
         }
         openItem?.title = "Open Clipboard (\(hotkeyLabel))"
         shortcutsItem?.title = "Open Shortcuts (\(shortcutsHotkeyLabel))"
@@ -370,7 +372,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { if !self.model.shown { self.model.previewing = false; self.panel.orderOut(nil) } }
     }
 
-    func windowDidResignKey(_ n: Notification) { if !isMock, (n.object as? NSWindow) === panel { hide() } }
+    func windowDidResignKey(_ n: Notification) {
+        guard !isMock, (n.object as? NSWindow) === panel else { return }
+        // Clicking into one of the shelf's popovers (Add tool, Customize Tile) moves focus there; keep the shelf open.
+        DispatchQueue.main.async { if NSApp.keyWindow?.parent !== self.panel && NSApp.keyWindow !== self.panel { self.hide() } }
+    }
 
     func windowWillClose(_ n: Notification) {
         if (n.object as? NSWindow) === onboardingWindow { UserDefaults.standard.set(true, forKey: "onboarded") }
@@ -496,6 +502,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { print(self.settingsWindow!.windowNumber); fflush(stdout) }
             return
         }
+        if env["MOCK_PLAYER"] != nil { mockSong() }
+        if let mode = env["MOCK_NOTCH"] { // song (default), open, timer, volume
+            let n = NotchModel.shared
+            Notch.shared.start()
+            if mode == "timer" { n.timerEnd = Date().addingTimeInterval(12 * 60 + 34) }
+            if mode == "volume" { n.hud = .init(symbol: "speaker.wave.2.fill", level: 0.6) }
+            if mode == "open" {
+                n.tray = ["README.md", "build.sh", "Design/icon.swift"].map { URL(fileURLWithPath: cwd + "/" + $0) }
+                n.timerEnd = Date().addingTimeInterval(12 * 60 + 34)
+                n.calendarAccess = true
+                n.nextEvent = NextEvent(title: "Design review", start: Date().addingTimeInterval(18 * 60 + 30), end: Date().addingTimeInterval(3600), color: .blue)
+                NowPlaying.shared.position = 83; NowPlaying.shared.duration = 214; NowPlaying.shared.fetched = Date()
+                n.expanded = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { print(Notch.shared.panel.windowNumber); fflush(stdout) }
+            return
+        }
         setupPanel()
         model.query = env["MOCK_QUERY"] ?? ""
         model.filter = env["MOCK_FILTER"].flatMap(Kind.init(rawValue:))
@@ -518,5 +541,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if env["MOCK_SPACE"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.model.previewing.toggle() } }
         NSApp.activate()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { print(self.panel.windowNumber); fflush(stdout) }
+    }
+
+    // A made-up song with drawn cover art, for screenshots of the player (pick a view with `-playerStyle vinyl`).
+    func mockSong() {
+        let np = NowPlaying.shared
+        let art = NSImage(size: NSSize(width: 300, height: 300), flipped: false) { r in
+            NSGradient(colors: [.systemPink, .systemOrange, .systemYellow])!.draw(in: r, angle: 60)
+            NSColor.white.withAlphaComponent(0.85).setFill()
+            NSBezierPath(ovalIn: r.insetBy(dx: 95, dy: 95).offsetBy(dx: 40, dy: 50)).fill()
+            ("SUNROOM" as NSString).draw(at: NSPoint(x: 22, y: 24), withAttributes: [.font: NSFont.systemFont(ofSize: 34, weight: .black), .foregroundColor: NSColor.white])
+            return true
+        }
+        np.player = "Music"; np.title = "Golden Hour Drive"; np.artist = "The Sunroom Collective"
+        np.art = art; np.tint = vividAverage(art); np.playing = true
     }
 }

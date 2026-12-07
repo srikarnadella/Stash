@@ -63,7 +63,7 @@ struct Tool: Identifiable {
     }
 }
 
-let allTools: [Tool] = videoTools + audioTools + imageTools + docTools + fileTools + macTools + devTools
+let allTools: [Tool] = videoTools + audioTools + imageTools + screenTools + docTools + fileTools + macTools + devTools
 func tool(_ id: String) -> Tool? { allTools.first { $0.id == id } }
 
 // MARK: - Usage: shortcuts (stored as `favorites`, in order), recents, bytes saved
@@ -77,12 +77,15 @@ final class ToolStore: ObservableObject {
     @Published var recent: [String] { didSet { if persists { d.set(recent, forKey: "recentTools") } } }
     @Published var uses: [String: Int] { didSet { if persists { d.set(uses, forKey: "toolUses") } } }
     @Published var savedLog: [[Double]] { didSet { if persists { d.set(savedLog, forKey: "savedBytesLog") } } } // [timestamp, bytes]
+    // Per-tile overrides in Shortcuts: "name", "symbol", "color" (hex), "size" ("normal"/"wide").
+    @Published var looks: [String: [String: String]] { didSet { if persists { d.set(looks, forKey: "tileLooks") } } }
 
     init() {
         favorites = d.stringArray(forKey: "favoriteTools") ?? ["screenshot", "color-picker", "clean-links", "password", "stay-awake"]
         recent = d.stringArray(forKey: "recentTools") ?? []
         uses = d.dictionary(forKey: "toolUses") as? [String: Int] ?? [:]
         savedLog = d.array(forKey: "savedBytesLog") as? [[Double]] ?? []
+        looks = d.dictionary(forKey: "tileLooks") as? [String: [String: String]] ?? [:]
     }
 
     func touch(_ id: String) {

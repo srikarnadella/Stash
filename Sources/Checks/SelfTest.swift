@@ -97,7 +97,23 @@ func runSelfTest() {
     precondition(half.pixelsWide == 100 && half.pixelsHigh == 50)
     precondition(img.representation(using: .jpeg, properties: [.compressionFactor: 0.85]).flatMap(NSBitmapImageRep.init(data:)) != nil)
     // tools
-    precondition(Set(allTools.map(\.id)).count == allTools.count && allTools.count == 47)
+    precondition(Set(allTools.map(\.id)).count == allTools.count && allTools.count == 51)
+    // Scrolling screenshot: finds a 30-row scroll despite blank rows (0) and a fixed 5-row footer; no scroll → nil
+    let page = (0..<300).map { $0 % 7 == 0 ? 0 : $0 * 31 + 1 }
+    let footRows = [9001, 9002, 9003, 9004, 9005]
+    let shot1 = Array(page[0..<100]) + footRows, shot2 = Array(page[30..<130]) + footRows
+    precondition(fixedFooter(prev: shot1, next: shot2) == 5 && scrollOffset(prev: shot1, next: shot2, footer: 5) == 30)
+    precondition(scrollOffset(prev: shot1, next: shot1, footer: 5) == nil)
+    // Window Snap: right half of a 1000×800 area at the bottom of a 900-high main screen, in top-left coordinates
+    precondition(snapFrame(CGRect(x: 0.5, y: 0, width: 0.5, height: 1), visible: CGRect(x: 0, y: 0, width: 1000, height: 800), mainHeight: 900)
+                 == CGRect(x: 500, y: 100, width: 500, height: 800))
+    // Shortcut tile looks: wide is opt-in for tools, default for the player; clearing the last key drops the entry
+    let looks = ToolStore.shared
+    looks.setLook("json", "size", "wide")
+    precondition(looks.wide("json") && looks.wide(playerID) && !looks.wide("hash"))
+    looks.setLook("json", "size", nil)
+    precondition(!looks.wide("json") && looks.looks["json"] == nil)
+    precondition(clock(83) == "1:23" && clock(3723) == "1:02:03")
     // Screen + Camera layout: the camera stays inside the video, side by side splits the width
     var lay = CamLayout(); let cv = CGSize(width: 1920, height: 1200)
     lay.center = CGPoint(x: 1.2, y: -0.3)

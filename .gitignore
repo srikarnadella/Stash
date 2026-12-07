@@ -3,3 +3,4 @@ build/
 *.iconset/
 .taste-skill/
 .playwright-mcp/
+previews/

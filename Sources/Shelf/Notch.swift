@@ -1,0 +1,484 @@
+// The live notch. Collapsed, it hides inside the camera housing and grows "wings" for one thing at a time:
+// a volume/charging HUD for a moment, then a running timer, then the playing song.
+// Hover it (or drag files at it) and it drops down: the song with progress and controls, your next meeting,
+// quick timers, and a file tray you can drag things in and out of or AirDrop from.
+import AppKit
+import SwiftUI
+import EventKit
+import CoreAudio
+import AudioToolbox
+import IOKit.ps
+import UniformTypeIdentifiers
+
+struct NextEvent { var title: String; var start: Date; var end: Date; var color: Color }
+
+final class NotchModel: ObservableObject {
+    static let shared = NotchModel()
+    struct HUD: Equatable { var symbol: String; var level: Double? = nil; var text: String? = nil }
+
+    @Published var expanded = false
+    @Published var dropTargeted = false
+    @Published var hud: HUD?
+    @Published var timerEnd: Date?
+    @Published var nextEvent: NextEvent?
+    @Published var calendarAccess = EKEventStore.authorizationStatus(for: .event) == .fullAccess
+    // Files parked in the tray (references, not copies), kept between launches.
+    @Published var tray: [URL] = (UserDefaults.standard.stringArray(forKey: "notchTray") ?? []).map { URL(fileURLWithPath: $0) }
+        .filter { FileManager.default.fileExists(atPath: $0.path) } {
+        didSet { if !isMock { UserDefaults.standard.set(tray.map(\.path), forKey: "notchTray") } }
+    }
+
+    private var hudHide: DispatchWorkItem?
+    private var timerDone: DispatchWorkItem?
+    private let events = EKEventStore()
+    private var lastOnAC: Bool?
+
+    func flash(_ h: HUD, for seconds: Double = 1.6) {
+        hud = h
+        hudHide?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.hud = nil }
+        hudHide = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: w)
+    }
+
+    // MARK: Timer
+
+    func startTimer(minutes: Double) {
+        let end = Date().addingTimeInterval(minutes * 60)
+        timerEnd = end
+        timerDone?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            self?.timerEnd = nil
+            NSSound(named: "Glass")?.play()
+            self?.flash(HUD(symbol: "bell.fill", text: "Done"), for: 5)
+        }
+        timerDone = w
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + minutes * 60, execute: w) // wall clock, so sleep doesn't stretch it
+    }
+
+    func cancelTimer() { timerDone?.cancel(); timerEnd = nil }
+
+    // MARK: Tray
+
+    func addFiles(_ providers: [NSItemProvider]) {
+        for p in providers where p.canLoadObject(ofClass: URL.self) {
+            _ = p.loadObject(ofClass: URL.self) { url, _ in
+                guard let url, url.isFileURL else { return }
+                DispatchQueue.main.async { if !self.tray.contains(url) { self.tray.append(url) } }
+            }
+        }
+    }
+
+    func airDrop() {
+        NSApp.activate()
+        NSSharingService(named: .sendViaAirDrop)?.perform(withItems: tray)
+    }
+
+    // MARK: Calendar
+
+    func requestCalendar() {
+        events.requestFullAccessToEvents { ok, _ in DispatchQueue.main.async { self.calendarAccess = ok; self.loadNextEvent() } }
+    }
+
+    func loadNextEvent() {
+        guard calendarAccess, !isMock else { return }
+        let now = Date()
+        let p = events.predicateForEvents(withStart: now, end: now.addingTimeInterval(86400), calendars: nil)
+        nextEvent = events.events(matching: p).filter { !$0.isAllDay && $0.endDate > now }.min { $0.startDate < $1.startDate }
+            .map { NextEvent(title: $0.title ?? "Event", start: $0.startDate, end: $0.endDate, color: Color(nsColor: $0.calendar.color)) }
+    }
+
+    // MARK: System HUDs (volume, charging)
+
+    func startWatching() {
+        NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: events, queue: .main) { [weak self] _ in self?.loadNextEvent() }
+        var def = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &def, .main) { [weak self] _, _ in self?.watchOutputDevice() }
+        watchOutputDevice()
+        let src = IOPSNotificationCreateRunLoopSource({ _ in NotchModel.shared.powerChanged() }, nil).takeRetainedValue()
+        CFRunLoopAddSource(CFRunLoopGetMain(), src, .defaultMode)
+        powerChanged()
+    }
+
+    private func outputDevice() -> AudioObjectID {
+        var dev = AudioObjectID(0), size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &dev)
+        return dev
+    }
+
+    private func outputAddress(_ sel: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+    }
+
+    // ponytail: listeners on a previous output device are never removed; they only fire if that device's volume changes.
+    private func watchOutputDevice() {
+        let dev = outputDevice()
+        for sel in [kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyMute] {
+            var a = outputAddress(sel)
+            AudioObjectAddPropertyListenerBlock(dev, &a, .main) { [weak self] _, _ in self?.volumeChanged(dev) }
+        }
+    }
+
+    private func volumeChanged(_ dev: AudioObjectID) {
+        guard UserDefaults.standard.bool(forKey: "notchHUD") else { return }
+        var vol = Float32(0), mute = UInt32(0), size = UInt32(4)
+        var a = outputAddress(kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
+        AudioObjectGetPropertyData(dev, &a, 0, nil, &size, &vol)
+        size = 4
+        var b = outputAddress(kAudioDevicePropertyMute)
+        AudioObjectGetPropertyData(dev, &b, 0, nil, &size, &mute)
+        let v = mute != 0 ? 0 : Double(vol)
+        flash(HUD(symbol: v == 0 ? "speaker.slash.fill" : v < 0.34 ? "speaker.wave.1.fill" : v < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill", level: v))
+    }
+
+    func powerChanged() {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return }
+        for ps in list {
+            guard let d = IOPSGetPowerSourceDescription(info, ps)?.takeUnretainedValue() as? [String: Any],
+                  d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType else { continue }
+            let onAC = d[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue
+            let pct = d[kIOPSCurrentCapacityKey] as? Int ?? 0
+            if let last = lastOnAC, last != onAC, UserDefaults.standard.bool(forKey: "notchHUD") {
+                flash(HUD(symbol: onAC ? "battery.100percent.bolt" : "battery.75percent", text: "\(pct)%"), for: 2.5)
+            }
+            lastOnAC = onAC
+        }
+    }
+}
+
+// MARK: - The window around the notch
+
+final class Notch {
+    static let shared = Notch()
+    private(set) var panel: NSPanel!
+    private var hot = CGRect.zero  // where hovering opens it (screen coordinates)
+    private var notchWidth: CGFloat = 190, barHeight: CGFloat = 32
+    private var pressedInside = false
+    private var pendingOpen: DispatchWorkItem?
+    static let openWidth: CGFloat = 680
+    static func openHeight(_ bar: CGFloat) -> CGFloat { bar + 150 }
+
+    func start() {
+        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.acceptsMouseMovedEvents = true
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        place()
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.place() }
+        panel.orderFrontRegardless()
+        guard !isMock else { return }
+        NotchModel.shared.startWatching()
+        NotchModel.shared.loadNextEvent()
+        NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseUp]) { [weak self] e in self?.track(e) }
+        NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseDown, .leftMouseUp]) { [weak self] e in self?.track(e); return e }
+    }
+
+    private func place() {
+        let s = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main!
+        notchWidth = 190; barHeight = NSStatusBar.system.thickness // no notch: a pill of the usual size at the top
+        if let l = s.auxiliaryTopLeftArea, let r = s.auxiliaryTopRightArea { notchWidth = r.minX - l.maxX; barHeight = s.safeAreaInsets.top }
+        let w = Notch.openWidth, h = Notch.openHeight(barHeight)
+        panel.setFrame(NSRect(x: s.frame.midX - w / 2, y: s.frame.maxY - h, width: w, height: h), display: true)
+        hot = NSRect(x: s.frame.midX - notchWidth / 2 - 20, y: s.frame.maxY - barHeight, width: notchWidth + 40, height: barHeight)
+        panel.contentView = NSHostingView(rootView: NotchView(notch: notchWidth, height: barHeight))
+    }
+
+    private func track(_ e: NSEvent) {
+        let m = NotchModel.shared, p = NSEvent.mouseLocation
+        if e.type == .leftMouseDown { pressedInside = e.window === panel }
+        if e.type == .leftMouseUp { pressedInside = false }
+        let shelfOpen = (NSApp.delegate as? AppDelegate)?.model.shown == true
+        guard UserDefaults.standard.bool(forKey: "notchHover"), !shelfOpen else { return setOpen(false) }
+        if m.expanded {
+            // Stay open while dragging something out of the tray.
+            if !panel.frame.insetBy(dx: -8, dy: -8).contains(p) && !pressedInside { setOpen(false) }
+            return
+        }
+        let dragging = NSEvent.pressedMouseButtons & 1 != 0
+        let fileDrag = dragging && NSPasteboard(name: .drag).types?.contains(.fileURL) == true
+        if hot.contains(p) && (!dragging || fileDrag) {
+            guard pendingOpen == nil else { return }
+            // A short dwell, so passing the mouse over the notch on the way to the menu bar doesn't open it.
+            let w = DispatchWorkItem { [weak self] in
+                self?.pendingOpen = nil
+                if let self, self.hot.contains(NSEvent.mouseLocation) { self.setOpen(true) }
+            }
+            pendingOpen = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + (fileDrag ? 0 : 0.12), execute: w)
+        } else {
+            pendingOpen?.cancel(); pendingOpen = nil
+        }
+    }
+
+    func setOpen(_ open: Bool) {
+        let m = NotchModel.shared
+        guard m.expanded != open else { return }
+        if open { m.loadNextEvent() }
+        m.expanded = open
+        panel.ignoresMouseEvents = !open // collapsed, every click goes to the menu bar underneath
+    }
+}
+
+// MARK: - Views
+
+struct NotchView: View {
+    let notch: CGFloat, height: CGFloat
+    @ObservedObject var m = NotchModel.shared
+    @ObservedObject var np = NowPlaying.shared
+    @AppStorage("notchPlayer") var showSong = true
+
+    enum Wing: Equatable { case none, hud, timer, song }
+    var wing: Wing { m.hud != nil ? .hud : m.timerEnd != nil ? .timer : showSong && np.playing ? .song : .none }
+    var wingWidth: CGFloat { height + 22 }
+
+    var body: some View {
+        let open = m.expanded
+        let size = open ? CGSize(width: Notch.openWidth, height: Notch.openHeight(height))
+            : CGSize(width: wing == .none ? notch : notch + 2 * wingWidth, height: height)
+        ZStack(alignment: .top) {
+            if open { NotchPanel(top: height).transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top))) }
+            else { compact.transition(.opacity) }
+        }
+        .frame(width: size.width, height: size.height, alignment: .top)
+        .background(.black, in: NotchShape(ear: open ? 10 : 6, corner: open ? 26 : 10))
+        .opacity(open || wing != .none ? 1 : 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: open)
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: wing)
+        .onDrop(of: [.fileURL], isTargeted: $m.dropTargeted) { m.addFiles($0); return true }
+        .environment(\.colorScheme, .dark)
+    }
+
+    var compact: some View {
+        HStack(spacing: 0) {
+            leftWing.frame(width: wingWidth - 14, alignment: .leading)
+            Spacer(minLength: notch)
+            rightWing.frame(width: wingWidth - 14, alignment: .trailing)
+        }
+        .frame(height: height)
+        .padding(.horizontal, 14)
+        .foregroundStyle(.white)
+    }
+
+    @ViewBuilder var leftWing: some View {
+        switch wing {
+        case .hud: if let h = m.hud { Image(systemName: h.symbol).font(.system(size: 13, weight: .semibold)).contentTransition(.symbolEffect(.replace)) }
+        case .timer: Image(systemName: "timer").font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange)
+        case .song: ArtView(art: np.art).frame(width: height - 10, height: height - 10).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        case .none: EmptyView()
+        }
+    }
+
+    @ViewBuilder var rightWing: some View {
+        switch wing {
+        case .hud:
+            if let level = m.hud?.level { LevelBar(fraction: level, color: .white).frame(width: 34, height: 5) }
+            else if let t = m.hud?.text { Text(t).font(.system(size: 12, weight: .semibold)).monospacedDigit() }
+        case .timer:
+            if let end = m.timerEnd {
+                TimelineView(.periodic(from: .now, by: 1)) { tl in
+                    Text(clock(max(end.timeIntervalSince(tl.date), 0))).font(.system(size: 12, weight: .semibold)).monospacedDigit().foregroundStyle(.orange)
+                }
+            }
+        case .song: Bars(playing: np.playing, count: 4, color: np.tint, height: height * 0.42, width: 3)
+        case .none: EmptyView()
+        }
+    }
+}
+
+// The dropped-down panel: song | next meeting + timer | file tray.
+struct NotchPanel: View {
+    let top: CGFloat
+    @ObservedObject var m = NotchModel.shared
+    @ObservedObject var np = NowPlaying.shared
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 18) {
+            media.frame(width: 250)
+            divider
+            agenda.frame(width: 140, alignment: .leading)
+            divider
+            trayView.frame(maxWidth: .infinity)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 30).padding(.top, top + 10).padding(.bottom, 18)
+    }
+
+    var divider: some View { Rectangle().fill(.white.opacity(0.1)).frame(width: 1).padding(.vertical, 4) }
+
+    func heading(_ text: String, _ symbol: String) -> some View {
+        Label(text, systemImage: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.45))
+    }
+
+    @ViewBuilder var media: some View {
+        if np.title.isEmpty {
+            VStack(spacing: 5) {
+                Image(systemName: "music.note").font(.system(size: 20))
+                Text("Nothing playing").font(.system(size: 12, weight: .medium))
+                Text("Play something in Music or Spotify").font(.system(size: 10)).opacity(0.6)
+            }
+            .opacity(0.55).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 10) {
+                    ArtView(art: np.art).frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .onTapGesture { np.openApp() }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(np.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        Text(np.artist).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Bars(playing: np.playing, count: 4, color: np.tint, height: 14)
+                }
+                TimelineView(.periodic(from: .now, by: 1)) { tl in
+                    let e = np.elapsed(at: tl.date)
+                    VStack(spacing: 3) {
+                        LevelBar(fraction: np.duration > 0 ? e / np.duration : 0, color: np.tint).frame(height: 4)
+                        HStack { Text(clock(e)); Spacer(); Text("-" + clock(max(np.duration - e, 0))) }
+                            .font(.system(size: 9.5)).monospacedDigit().foregroundStyle(.white.opacity(0.45))
+                    }
+                }
+                HStack(spacing: 30) {
+                    playerButton("backward.fill", "previous track", size: 15)
+                    playerButton(np.playing ? "pause.fill" : "play.fill", "playpause", size: 20)
+                    playerButton("forward.fill", "next track", size: 15)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    var agenda: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                heading("Next", "calendar")
+                if let e = m.nextEvent {
+                    HStack(spacing: 5) {
+                        Capsule().fill(e.color).frame(width: 3, height: 26)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(e.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                            TimelineView(.periodic(from: .now, by: 30)) { tl in
+                                Text(when(e, now: tl.date)).font(.system(size: 10.5)).foregroundStyle(e.color)
+                            }
+                        }
+                    }
+                } else if !m.calendarAccess {
+                    Button("Show my calendar") { m.requestCalendar() }.buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(Color.accentColor)
+                } else {
+                    Text("Nothing else today").font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.6))
+                }
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                heading("Timer", "timer")
+                if let end = m.timerEnd {
+                    HStack {
+                        TimelineView(.periodic(from: .now, by: 1)) { tl in
+                            Text(clock(max(end.timeIntervalSince(tl.date), 0))).font(.system(size: 20, weight: .semibold)).monospacedDigit().foregroundStyle(.orange)
+                        }
+                        Spacer(minLength: 0)
+                        Button { m.cancelTimer() } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 15)) }
+                            .buttonStyle(.plain).foregroundStyle(.white.opacity(0.5)).help("Cancel timer")
+                    }
+                } else {
+                    HStack(spacing: 5) {
+                        ForEach([5, 15, 25], id: \.self) { n in
+                            Button { m.startTimer(minutes: Double(n)) } label: {
+                                Text("\(n)m").font(.system(size: 11, weight: .semibold)).frame(width: 38, height: 22)
+                                    .background(.white.opacity(0.12), in: Capsule())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    var trayView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                heading("Tray", "tray.full")
+                Spacer()
+                if !m.tray.isEmpty {
+                    Button { m.airDrop() } label: { Image(systemName: "dot.radiowaves.up.forward") }.buttonStyle(.plain).help("AirDrop everything")
+                    Button { m.tray = [] } label: { Image(systemName: "xmark.circle") }.buttonStyle(.plain).help("Empty the tray (files stay where they are)")
+                }
+            }
+            .font(.system(size: 12)).foregroundStyle(.white.opacity(0.7))
+            if m.tray.isEmpty {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                    .foregroundStyle(.white.opacity(m.dropTargeted ? 0.8 : 0.22))
+                    .overlay {
+                        VStack(spacing: 4) {
+                            Image(systemName: "tray.and.arrow.down").font(.system(size: 18))
+                            Text("Drop files here").font(.system(size: 11))
+                        }.foregroundStyle(.white.opacity(0.5))
+                    }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) { ForEach(m.tray, id: \.self) { TrayItem(url: $0) } }
+                }
+                .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(m.dropTargeted ? 0.1 : 0)))
+            }
+        }
+    }
+
+    func when(_ e: NextEvent, now: Date) -> String {
+        if e.start <= now { return "Now · until \(e.end.formatted(date: .omitted, time: .shortened))" }
+        let mins = Int(e.start.timeIntervalSince(now) / 60)
+        return mins < 60 ? "in \(max(mins, 1)) min" : "at \(e.start.formatted(date: .omitted, time: .shortened))"
+    }
+}
+
+struct TrayItem: View {
+    let url: URL
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 40, height: 40)
+            Text(url.lastPathComponent).font(.system(size: 9.5)).lineLimit(1).truncationMode(.middle).frame(width: 62)
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }
+        .onDrag { NSItemProvider(contentsOf: url) ?? NSItemProvider() }
+        .help(url.path)
+        .contextMenu {
+            Button("Open") { NSWorkspace.shared.open(url) }
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            Button("AirDrop") { NSApp.activate(); NSSharingService(named: .sendViaAirDrop)?.perform(withItems: [url]) }
+            Divider()
+            Button("Remove from Tray") { NotchModel.shared.tray.removeAll { $0 == url } }
+        }
+    }
+}
+
+struct LevelBar: View {
+    let fraction: Double
+    let color: Color
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.18))
+                Capsule().fill(color).frame(width: max(g.size.height, g.size.width * min(max(fraction, 0), 1)))
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: fraction)
+    }
+}
+
+func playerButton(_ symbol: String, _ command: String, size: CGFloat) -> some View {
+    Button { NowPlaying.shared.send(command) } label: {
+        Image(systemName: symbol).font(.system(size: size)).frame(width: size + 10, height: size + 10).contentShape(Rectangle())
+    }.buttonStyle(.plain)
+}
+
+func clock(_ seconds: Double) -> String {
+    let s = Int(seconds.rounded(.down))
+    return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+}

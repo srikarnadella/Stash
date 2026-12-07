@@ -11,6 +11,9 @@ import SQLite3
 
 // MARK: - Settings
 
+let hotkeyKeys = "abcdefghijklmnopqrstuvwxyz".map(String.init) + ["space"]
+func keyName(_ k: String) -> String { k == "space" ? "Space" : k.uppercased() }
+func hotkeyCode(_ k: String, fallback: Int) -> Int { k == "space" ? kVK_Space : Int(keyCode(for: k, fallback: fallback)) }
 let hotkeyMods: [(label: String, flags: Int)] = [("⌃⌘", cmdKey | controlKey), ("⌥⌘", cmdKey | optionKey), ("⇧⌘", cmdKey | shiftKey), ("⌃⌥", controlKey | optionKey)]
 let collectionPalette = ["#FF5A5F", "#FF9F1C", "#FFD60A", "#34C759", "#2EC4B6", "#2E86DE", "#7B61FF", "#FF6FB5"]
 let paletteNames = ["Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink"]
@@ -18,7 +21,7 @@ let paletteNames = ["Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple"
 func registerDefaults() {
     let shots = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location") ?? "~/Desktop"
     UserDefaults.standard.register(defaults: [
-        "historyLimit": 500, "retentionDays": 0, "hotkeyLetter": "v", "shortcutsLetter": "b", "hotkeyMods": 0, "lightShelf": false,
+        "historyLimit": 500, "retentionDays": 0, "hotkeyLetter": "v", "shortcutsLetter": "b", "hotkeyMods": 0, "lightShelf": false, "notchPlayer": true, "notchHover": true, "notchHUD": true,
         "ignoredApps": "com.apple.keychainaccess\ncom.apple.Passwords",
         "screenshotsOn": false, "screenshotFolder": (shots as NSString).expandingTildeInPath,
     ])
@@ -28,13 +31,13 @@ var ignoredApps: [String] { (UserDefaults.standard.string(forKey: "ignoredApps")
 var hotkeyParts: [String] {
     let d = UserDefaults.standard
     let mods = hotkeyMods[min(d.integer(forKey: "hotkeyMods"), hotkeyMods.count - 1)].label.map(String.init)
-    return mods + [(d.string(forKey: "hotkeyLetter") ?? "v").uppercased()]
+    return mods + [keyName(d.string(forKey: "hotkeyLetter") ?? "v")]
 }
 var hotkeyLabel: String { hotkeyParts.joined() }
 // Shortcuts uses the same modifier keys as the clipboard shortcut, with its own letter (B by default).
 var shortcutsHotkeyLabel: String {
     let d = UserDefaults.standard
-    return hotkeyMods[min(d.integer(forKey: "hotkeyMods"), hotkeyMods.count - 1)].label + (d.string(forKey: "shortcutsLetter") ?? "b").uppercased()
+    return hotkeyMods[min(d.integer(forKey: "hotkeyMods"), hotkeyMods.count - 1)].label + keyName(d.string(forKey: "shortcutsLetter") ?? "b")
 }
 
 func appName(_ bundle: String) -> String {
@@ -73,6 +76,9 @@ struct SettingsView: View {
     @AppStorage("spotlightTools") var spotlightTools = true
     @AppStorage("hotkeyMods") var mods = 0
     @AppStorage("lightShelf") var light = false
+    @AppStorage("notchPlayer") var notchPlayer = true
+    @AppStorage("notchHover") var notchHover = true
+    @AppStorage("notchHUD") var notchHUD = true
     @AppStorage("ignoredApps") var ignored = ""
     @AppStorage("screenshotsOn") var shotsOn = false
     @AppStorage("screenshotFolder") var shotFolder = ""
@@ -95,16 +101,21 @@ struct SettingsView: View {
                     Text("Open shelf")
                     Spacer()
                     Picker("", selection: $mods) { ForEach(hotkeyMods.indices, id: \.self) { Text(hotkeyMods[$0].label).tag($0) } }.labelsHidden().fixedSize()
-                    Picker("", selection: $letter) { ForEach("abcdefghijklmnopqrstuvwxyz".map(String.init), id: \.self) { Text($0.uppercased()).tag($0) } }.labelsHidden().fixedSize()
+                    Picker("", selection: $letter) { ForEach(hotkeyKeys, id: \.self) { Text(keyName($0)).tag($0) } }.labelsHidden().fixedSize()
                 }
                 HStack {
                     Text("Open Shortcuts")
                     Spacer()
                     Text(hotkeyMods[min(mods, hotkeyMods.count - 1)].label).foregroundStyle(.secondary)
-                    Picker("", selection: $shortcutsLetter) { ForEach("abcdefghijklmnopqrstuvwxyz".map(String.init), id: \.self) { Text($0.uppercased()).tag($0) } }.labelsHidden().fixedSize()
+                    Picker("", selection: $shortcutsLetter) { ForEach(hotkeyKeys, id: \.self) { Text(keyName($0)).tag($0) } }.labelsHidden().fixedSize()
                 }
-                if shortcutsLetter == letter { Text("Pick a different letter from the clipboard shortcut.").font(.caption).foregroundStyle(.orange) }
+                if shortcutsLetter == letter { Text("Pick a different key from the clipboard shortcut.").font(.caption).foregroundStyle(.orange) }
                 Picker("Shelf style", selection: $light) { Text("Dark").tag(false); Text("Light").tag(true) }.pickerStyle(.segmented)
+                Toggle("Show what's playing around the notch", isOn: $notchPlayer)
+                    .help("Album art and levels beside the notch while Music or Spotify plays.")
+                Toggle("Open the notch panel on hover", isOn: $notchHover)
+                    .help("Song, next meeting, timers and a file tray. Drag files onto the notch to park them.")
+                Toggle("Show volume and charging in the notch", isOn: $notchHUD)
                 Toggle("Show tools in Spotlight", isOn: $spotlightTools)
                     .onChange(of: spotlightTools) { updateSpotlight() }
                     .help("Search “compress pdf” or “stay awake” with ⌘Space. Only tools are listed — never your clipboard.")

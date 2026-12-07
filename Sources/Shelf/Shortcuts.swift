@@ -17,6 +17,17 @@ extension ToolStore {
 
     func removeShortcut(_ id: String) { favorites.removeAll { $0 == id } }
 
+    func look(_ id: String, _ key: String) -> String? { looks[id]?[key].flatMap { $0.isEmpty ? nil : $0 } }
+    func setLook(_ id: String, _ key: String, _ value: String?) {
+        var l = looks[id] ?? [:]
+        l[key] = value?.isEmpty == true ? nil : value
+        looks[id] = l.isEmpty ? nil : l
+    }
+    func color(_ t: Tool) -> Color { look(t.id, "color").flatMap(parseColor) ?? t.category.color }
+    func symbol(_ t: Tool) -> String { look(t.id, "symbol") ?? t.symbol }
+    func name(_ t: Tool) -> String { look(t.id, "name") ?? t.name }
+    func wide(_ id: String) -> Bool { (look(id, "size") ?? (id == playerID ? "wide" : "normal")) == "wide" }
+
     func moveShortcut(_ id: String, before target: String) {
         guard let from = favorites.firstIndex(of: id), let to = favorites.firstIndex(of: target), from != to else { return }
         favorites.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
@@ -26,6 +37,7 @@ extension ToolStore {
 // MARK: - Drag payload ("stash-tool:<id>" as text, so it also works between windows)
 
 let toolDragPrefix = "stash-tool:"
+let playerID = "now-playing" // the music player's id when dragging it around and in ToolStore.looks
 
 func toolItemProvider(_ id: String) -> NSItemProvider { NSItemProvider(object: (toolDragPrefix + id) as NSString) }
 
@@ -45,7 +57,7 @@ func addedToast(_ id: String) { if let t = tool(id) { toast("Added \(t.name) to 
 
 func isToolActive(_ t: Tool) -> Bool {
     (t.id == "record-screen" && ScreenRecorder.shared.recording) || (t.id == "screen-camera" && CameraScreenRecorder.shared.recording) || (t.id == "stay-awake" && Caffeine.shared.active)
-        || (t.id == "record-audio" && AudioRecorder.shared.recording)
+        || (t.id == "record-audio" && AudioRecorder.shared.recording) || (t.id == "camera-mirror" && CameraMirror.shared.on)
 }
 
 // MARK: - Tiles
@@ -59,6 +71,7 @@ struct ShortcutTile: View {
     let editable: Bool
     let remove: () -> Void
     let add: () -> Void
+    @ObservedObject var store = ToolStore.shared
     @State private var hover = false
 
     var caption: String {
@@ -68,9 +81,9 @@ struct ShortcutTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Image(systemName: tool.symbol).font(.system(size: 24, weight: .semibold)).foregroundStyle(.white)
+            Image(systemName: store.symbol(tool)).font(.system(size: 24, weight: .semibold)).foregroundStyle(.white)
             Spacer(minLength: 0)
-            Text(tool.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(2)
+            Text(store.name(tool)).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(2)
             HStack(spacing: 4) {
                 if tool.quick != nil { Image(systemName: active ? "circle.fill" : "bolt.fill").font(.system(size: 8)).foregroundStyle(active ? .red : .yellow) }
                 Text(caption).font(.system(size: 10)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
@@ -82,8 +95,8 @@ struct ShortcutTile: View {
             }
         }
         .padding(10)
-        .frame(width: 150, height: 112, alignment: .topLeading)
-        .background(LinearGradient(colors: [tool.category.color.opacity(hover ? 0.95 : 0.8), tool.category.color.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing))
+        .frame(width: store.wide(tool.id) ? 310 : 150, height: 112, alignment: .topLeading)
+        .background(LinearGradient(colors: [store.color(tool).opacity(hover ? 0.95 : 0.8), store.color(tool).opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
             .strokeBorder(selected ? Color.accentColor : active ? .red.opacity(0.8) : .white.opacity(0.1), lineWidth: selected || active ? 2.5 : 1))
@@ -131,10 +144,14 @@ struct AddTile: View {
 // Searchable list of every tool; click to add or remove.
 struct ToolPicker: View {
     @ObservedObject var store = ToolStore.shared
+    @AppStorage("playerHidden") var playerHidden = false
     @State private var q = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             TextField("Search tools", text: $q).textFieldStyle(.roundedBorder)
+            Toggle(isOn: Binding(get: { !playerHidden }, set: { playerHidden = !$0 })) {
+                Label("Music player tile (while something plays)", systemImage: "music.note").font(.system(size: 12.5))
+            }.toggleStyle(.checkbox)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(ToolCategory.allCases) { cat in
@@ -170,6 +187,10 @@ struct ShortcutDrop: DropDelegate {
     let target: String
     let m: PickerModel
     func dropEntered(info: DropInfo) {
+        if m.draggingTool == playerID, let i = ToolStore.shared.favorites.firstIndex(of: target) {
+            withAnimation(.easeOut(duration: 0.15)) { UserDefaults.standard.set(i, forKey: "playerSlot") }
+            return
+        }
         guard let d = m.draggingTool, d != target, ToolStore.shared.favorites.contains(d), ToolStore.shared.favorites.contains(target) else { return }
         withAnimation(.easeOut(duration: 0.15)) { ToolStore.shared.moveShortcut(d, before: target) }
     }
@@ -194,15 +215,27 @@ struct ShortcutsRow: View {
     @ObservedObject var store = ToolStore.shared
     @ObservedObject var recorder = ScreenRecorder.shared
     @ObservedObject var caffeine = Caffeine.shared
+    @ObservedObject var np = NowPlaying.shared
+    @ObservedObject var mirror = CameraMirror.shared // so its tile shows "On" while open
+    @AppStorage("playerSlot") var playerSlot = -1 // -1: the middle of the row
+    @AppStorage("playerHidden") var playerHidden = false
+    @AppStorage("playerStyle") var playerStyle = PlayerStyle.art
+    @State private var customizing: String?
     @Environment(\.ink) var ink
 
     var body: some View {
         let items = m.toolItems
         let editing = m.query.trimmingCharacters(in: .whitespaces).isEmpty
+        let media = editing && !np.title.isEmpty && !playerHidden
+        let slot = playerSlot < 0 ? items.count / 2 : min(playerSlot, items.count)
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 10) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { i, t in tile(t, index: i, editing: editing) }
+                    ForEach(Array(items.enumerated()), id: \.element.id) { i, t in
+                        if media && i == slot { player(slot, count: items.count) }
+                        tile(t, index: i, editing: editing)
+                    }
+                    if media && slot == items.count { player(slot, count: items.count) }
                     if editing { AddTile() }
                     if editing && items.isEmpty {
                         Text("Drag tools here from the main window, or click Add tool.")
@@ -213,6 +246,7 @@ struct ShortcutsRow: View {
             .frame(height: 112)
             .onChange(of: m.selection) { _, s in if items.indices.contains(s) { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(items[s].id) } } }
         }
+        .onAppear { if isMock, let id = ProcessInfo.processInfo.environment["MOCK_EDIT"] { customizing = id } } // screenshot of the editor
         // Dropping in empty space adds to the end.
         .onDrop(of: [.text], isTargeted: $m.dropTargeted) { providers in
             loadToolID(providers) { id in
@@ -241,18 +275,94 @@ struct ShortcutsRow: View {
             .onTapGesture { m.act { launch(t) } }
             .onDrag(drag)
             .onDrop(of: [.text], delegate: ShortcutDrop(target: t.id, m: m))
+            .popover(isPresented: editorBinding(t.id), arrowEdge: .bottom) { TileEditor(id: t.id, tool: t) }
             .contextMenu {
                 Button(t.quick == nil ? "Open" : isToolActive(t) ? "Stop" : "Run") { m.act { launch(t) } }
                 Button("Open in Stash") { m.act { MainWindowController.shared.show(.tool(t.id)) } }
+                Button("Customize Tile…") { customizing = t.id }
                 Divider()
                 if store.favorites.contains(t.id) { Button("Remove from Shortcuts") { store.removeShortcut(t.id) } }
                 else { Button("Add to Shortcuts") { store.addShortcut(t.id); addedToast(t.id) } }
             }
     }
 
+    func editorBinding(_ id: String) -> Binding<Bool> {
+        Binding(get: { customizing == id }, set: { if !$0 { customizing = nil } })
+    }
+
+    func player(_ slot: Int, count: Int) -> some View {
+        NowPlayingTile(wide: store.wide(playerID))
+            .id(playerID)
+            .onDrag { m.draggingTool = playerID; return toolItemProvider(playerID) }
+            .popover(isPresented: editorBinding(playerID), arrowEdge: .bottom) { TileEditor(id: playerID, tool: nil) }
+            .contextMenu {
+                Picker("View", selection: $playerStyle) { ForEach(PlayerStyle.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } }
+                Button("Open \(np.player)") { np.openApp() }
+                Button("Customize Tile…") { customizing = playerID }
+                Button("Move Left") { playerSlot = max(slot - 1, 0) }.disabled(slot == 0)
+                Button("Move Right") { playerSlot = min(slot + 1, count) }.disabled(slot >= count)
+                Divider()
+                Button("Hide Music Player") { playerHidden = true }
+            }
+    }
+
     func chip(_ text: String, symbol: String) -> some View {
         Label(text, systemImage: symbol).font(.system(size: 11, weight: .semibold)).padding(.horizontal, 9).frame(height: 22)
             .background(Color.accentColor, in: Capsule()).foregroundStyle(.white)
+    }
+}
+
+// MARK: - Customizing a tile: size, name, colour and icon
+
+struct TileEditor: View {
+    let id: String
+    let tool: Tool? // nil for the music player, which only changes size
+    @ObservedObject var store = ToolStore.shared
+    static let colors = collectionPalette + ["#8E8E93", "#3A3A3C"]
+    static let symbols = ["bolt.fill", "star.fill", "heart.fill", "flame.fill", "sparkles", "wand.and.stars", "paintbrush.fill",
+                          "camera.fill", "video.fill", "mic.fill", "music.note", "doc.fill", "folder.fill", "link", "lock.fill",
+                          "key.fill", "terminal.fill", "hammer.fill", "gearshape.fill", "cup.and.saucer.fill", "moon.fill", "sun.max.fill", "leaf.fill",
+                          "globe", "paperplane.fill", "tray.fill", "scissors", "qrcode", "timer", "gamecontroller.fill", "cart.fill"]
+
+    func binding(_ key: String, default value: String = "") -> Binding<String> {
+        Binding(get: { store.look(id, key) ?? value }, set: { store.setLook(id, key, $0 == value ? nil : $0) })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("Size", selection: binding("size", default: id == playerID ? "wide" : "normal")) {
+                Text("Normal").tag("normal"); Text("Wide").tag("wide")
+            }.pickerStyle(.segmented)
+            if let tool {
+                TextField(tool.name, text: binding("name")).textFieldStyle(.roundedBorder)
+                Text("Colour").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    swatch(nil, tool.category.color)
+                    ForEach(Self.colors, id: \.self) { swatch($0, parseColor($0) ?? .gray) }
+                }
+                Text("Icon").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(28), spacing: 4), count: 8), spacing: 4) {
+                    ForEach([tool.symbol] + Self.symbols, id: \.self) { s in
+                        Button { store.setLook(id, "symbol", s == tool.symbol ? nil : s) } label: {
+                            Image(systemName: s).font(.system(size: 13)).frame(width: 28, height: 28)
+                                .background(store.symbol(tool) == s ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                        }.buttonStyle(.plain)
+                    }
+                }
+                TextField("Or any SF Symbol name", text: binding("symbol")).textFieldStyle(.roundedBorder).font(.system(size: 11))
+            }
+            Button("Reset Tile") { store.looks[id] = nil }.disabled(store.looks[id] == nil)
+        }
+        .padding(14)
+        .frame(width: 300)
+    }
+
+    func swatch(_ hex: String?, _ color: Color) -> some View {
+        let on = store.look(id, "color") == hex
+        return Button { store.setLook(id, "color", hex) } label: {
+            Circle().fill(color).frame(width: 18, height: 18)
+                .overlay(Circle().strokeBorder(.white, lineWidth: on ? 2 : 0)).overlay(Circle().strokeBorder(.black.opacity(0.2)))
+        }.buttonStyle(.plain).help(hex ?? "Category colour")
     }
 }
 
