@@ -40,7 +40,7 @@ func keyLabel(_ e: NSEvent) -> String {
 }
 
 enum Shortcut: String, CaseIterable, Identifiable {
-    case openClipboard, openShortcuts, pasteRecent, windowSnap
+    case openClipboard, openShortcuts, openGlance, pasteRecent, windowSnap
     case switchMode, nextTab, previousTab, preview, previewWhileSearching, favorite, nameClip, deleteClip, undoDelete
     var id: String { rawValue }
 
@@ -48,6 +48,7 @@ enum Shortcut: String, CaseIterable, Identifiable {
         switch self {
         case .openClipboard: "Open Clipboard"
         case .openShortcuts: "Open Shortcuts"
+        case .openGlance: "Open Glance"
         case .pasteRecent: "Paste a recent clip"
         case .windowSnap: "Window Snap"
         case .switchMode: "Next shelf tab"
@@ -61,7 +62,7 @@ enum Shortcut: String, CaseIterable, Identifiable {
         case .undoDelete: "Undo delete"
         }
     }
-    var global: Bool { [.openClipboard, .openShortcuts, .pasteRecent, .windowSnap].contains(self) }
+    var global: Bool { [.openClipboard, .openShortcuts, .openGlance, .pasteRecent, .windowSnap].contains(self) }
     // These two keep their own keys (1–0, arrows and letters); only the modifiers are chosen.
     var modifiersOnly: Bool { self == .pasteRecent || self == .windowSnap }
     var suffix: String { self == .pasteRecent ? "1 … 0" : self == .windowSnap ? "arrows / letters" : "" }
@@ -75,6 +76,7 @@ enum Shortcut: String, CaseIterable, Identifiable {
             let legacy: [NSEvent.ModifierFlags] = [[.control, .command], [.option, .command], [.shift, .command], [.control, .option]]
             return KeyCombo(key: hotkeyCode(letter, fallback: self == .openClipboard ? kVK_ANSI_V : kVK_ANSI_B),
                             mods: legacy[min(max(d.integer(forKey: "hotkeyMods"), 0), legacy.count - 1)], keyLabel: keyName(letter))
+        case .openGlance: return KeyCombo(key: kVK_ANSI_G, mods: [.control, .command], keyLabel: "G")
         case .pasteRecent: return KeyCombo(key: -1, mods: [.control, .command], keyLabel: "")
         case .windowSnap: return KeyCombo(key: -1, mods: [.control, .option], keyLabel: "")
         case .switchMode: return KeyCombo(key: kVK_Tab, mods: [], keyLabel: "⇥")
@@ -101,6 +103,7 @@ enum Shortcut: String, CaseIterable, Identifiable {
 
 var hotkeyLabel: String { Shortcut.openClipboard.label }
 var shortcutsHotkeyLabel: String { Shortcut.openShortcuts.label }
+var glanceHotkeyLabel: String { Shortcut.openGlance.label }
 var hotkeyParts: [String] { let c = Shortcut.openClipboard.combo; return modsLabel(c.mods).map(String.init) + [c.keyLabel] }
 
 // Click, then press the keys. Esc cancels; shortcuts that work in any app need ⌘, ⌃ or ⌥.

@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var dropSession = false
     var dropWatch: Timer?
     var shortcutsHotkey: EventHotKeyRef?
+    var glanceHotkey: EventHotKeyRef?
+    var glanceItem: NSMenuItem!
     var recentHotkeys: [EventHotKeyRef?] = []
     var mockBackdrop: NSWindow?
     var shortcutsItem: NSMenuItem!
@@ -53,6 +55,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         openItem.target = self
         shortcutsItem = menu.addItem(withTitle: "Open Shortcuts", action: #selector(openShortcuts), keyEquivalent: "")
         shortcutsItem.target = self
+        glanceItem = menu.addItem(withTitle: "Open Glance", action: #selector(openGlance), keyEquivalent: "")
+        glanceItem.target = self
         menu.addItem(withTitle: "Open File Tray", action: #selector(openTray), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Open Stash", action: #selector(openMain), keyEquivalent: "o").target = self
         menu.addItem(withTitle: "Pick Color from Screen", action: #selector(pickColor), keyEquivalent: "").target = self
@@ -166,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func openMain() { MainWindowController.shared.show() }
     @objc func handleReopen(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) { MainWindowController.shared.show() }
     @objc func openShortcuts() { show(mode: .shortcuts) }
+    @objc func openGlance() { show(mode: .glance) }
     @objc func openTray() { Notch.shared.openPinned() }
     @objc func stopRecording() {
         Task {
@@ -175,22 +180,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     @objc func toggleStayAwake() { Caffeine.shared.toggle() }
 
-    // Open Clipboard (⌃⌘V), Open Shortcuts (⌃⌘B) and paste-a-recent-clip (⌃⌘1…0), as set in Settings.
+    // Open Clipboard (⌃⌘V), Open Shortcuts (⌃⌘B), Open Glance (⌃⌘G) and paste-a-recent-clip (⌃⌘1…0), as set in Settings.
     // Pressing a shelf shortcut again closes the shelf; pressing the other one switches mode.
     func registerShelfHotkey() {
-        let clip = Shortcut.openClipboard.combo, short = Shortcut.openShortcuts.combo, recent = Shortcut.pasteRecent.combo
-        let signature = clip.stored + short.stored + recent.stored
+        let clip = Shortcut.openClipboard.combo, short = Shortcut.openShortcuts.combo, recent = Shortcut.pasteRecent.combo, glance = Shortcut.openGlance.combo
+        let signature = clip.stored + short.stored + glance.stored + recent.stored
         guard signature != registeredHotkey else { return }
         registeredHotkey = signature
-        ([shelfHotkey, shortcutsHotkey] + recentHotkeys).compactMap { $0 }.forEach { UnregisterEventHotKey($0) }
+        ([shelfHotkey, shortcutsHotkey, glanceHotkey] + recentHotkeys).compactMap { $0 }.forEach { UnregisterEventHotKey($0) }
         shelfHotkey = registerHotkey(clip.key, mods: clip.carbonMods) { [weak self] in self?.toggleShelf(.clips) }
         shortcutsHotkey = clip == short ? nil : registerHotkey(short.key, mods: short.carbonMods) { [weak self] in self?.toggleShelf(.shortcuts) }
+        glanceHotkey = glance == clip || glance == short ? nil : registerHotkey(glance.key, mods: glance.carbonMods) { [weak self] in self?.toggleShelf(.glance) }
         let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0]
         recentHotkeys = digits.enumerated().map { i, key in
             registerHotkey(key, mods: recent.carbonMods) { if Store.shared.clips.indices.contains(i) { paste(Store.shared.clips[i]) } }
         }
         openItem?.title = "Open Clipboard (\(hotkeyLabel))"
         shortcutsItem?.title = "Open Shortcuts (\(shortcutsHotkeyLabel))"
+        glanceItem?.title = "Open Glance (\(glanceHotkeyLabel))"
     }
 
     func toggleShelf(_ mode: ShelfMode) {
