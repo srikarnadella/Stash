@@ -366,7 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func placeAtTop() {
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main!
         let f = screen.frame
-        model.topInset = screen.safeAreaInsets.top // on a notched screen, the content starts below the notch
+        model.notchGap = screen.auxiliaryTopLeftArea.flatMap { l in screen.auxiliaryTopRightArea.map { $0.minX - l.maxX } } ?? 0
         let h = model.shelfHeight
         panel.setFrame(NSRect(x: f.midX - shelfSize.width / 2, y: f.maxY - h, width: shelfSize.width, height: h), display: true)
     }

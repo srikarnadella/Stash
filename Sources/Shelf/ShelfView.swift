@@ -30,8 +30,8 @@ final class PickerModel: ObservableObject {
     @Published var collection: String? = nil { didSet { if collection != oldValue { selection = 0 } } }
     @Published var pinnedOnly = false { didSet { if pinnedOnly != oldValue { selection = 0 } } }
     @Published var selection = 0
-    @Published var topInset: CGFloat = 0 // the notch's height on the shelf's screen
-    var shelfHeight: CGFloat { shelfSize.height + topInset + (previewing && mode == .clips ? previewHeight : 0) + (mode == .glance ? glanceExtra : 0) }
+    @Published var notchGap: CGFloat = 0 // the notch's width on the shelf's screen; the search row keeps text out of it
+    var shelfHeight: CGFloat { shelfSize.height + (previewing && mode == .clips ? previewHeight : 0) + (mode == .glance ? glanceExtra : 0) }
     @Published var shown = false
     @Published var previewing = false
     @Published var trusted = true
@@ -414,7 +414,7 @@ struct PickerView: View {
             }
             if m.previewing, m.mode == .clips, let sel = m.selected { PreviewPane(clip: sel, act: m.act) }
         }
-        .padding(.horizontal, 18 + 14).padding(.top, 14 + m.topInset).padding(.bottom, 16)
+        .padding(.horizontal, 18 + 14).padding(.top, 14).padding(.bottom, 16)
         .frame(width: shelfSize.width, height: m.shelfHeight, alignment: .top)
         .background(ink.bg, in: NotchShape())
         .scaleEffect(x: m.shown ? 1 : 0.6, y: m.shown ? 1 : 0.1, anchor: .top)
@@ -469,16 +469,26 @@ struct PickerView: View {
         }
     }
 
+    // On a notched screen the row splits around the notch: search on the left, status and buttons on the right.
     var queryRow: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(ink.fg.opacity(0.5))
-            TextField("", text: $m.query, prompt: Text(m.mode == .shortcuts ? "Search tools and apps…" : m.mode == .glance ? "Open an app…" : "Search…  (try app:safari, type:image, today)").foregroundStyle(ink.fg.opacity(0.35)))
-                .textFieldStyle(.plain).font(.system(size: 14)).foregroundStyle(ink.fg).focused($focused)
-            if store.paused { Text("Paused").font(.caption).foregroundStyle(.orange) }
-            status
+        let notched = m.notchGap > 0
+        return HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(ink.fg.opacity(0.5))
+                TextField("", text: $m.query, prompt: Text(m.mode == .shortcuts ? "Search tools and apps…" : m.mode == .glance ? "Open an app…" : notched ? "Search…" : "Search…  (try app:safari, type:image, today)").foregroundStyle(ink.fg.opacity(0.35)))
+                    .textFieldStyle(.plain).font(.system(size: 14)).foregroundStyle(ink.fg).focused($focused)
+                if store.paused { Text("Paused").font(.caption).foregroundStyle(.orange) }
+            }
+            .frame(maxWidth: notched ? .infinity : nil)
+            if notched { Color.clear.frame(width: m.notchGap + 16) }
+            HStack(spacing: 8) {
+            if notched { Spacer(minLength: 0) }
+            status.lineLimit(1)
             toolButton("folder.badge.plus", help: "New collection") { m.startNaming(.newCollection(nil)) }
             toolButton("square.grid.2x2", help: "Open all tools") { m.act { MainWindowController.shared.show(.home) } }
             toolButton("gearshape", help: "Settings (⌘,)") { m.onSettings() }
+            }
+            .frame(maxWidth: notched ? .infinity : nil)
         }
     }
 
@@ -490,7 +500,7 @@ struct PickerView: View {
             }
         } else if m.mode == .shortcuts {
             if m.query.isEmpty {
-                Text("1–9 run  ↩ open  drag to reorder  \(Shortcut.switchMode.label) next shelf").font(.system(size: 10.5)).foregroundStyle(ink.fg.opacity(0.3))
+                if m.notchGap == 0 { Text("1–9 run  ↩ open  drag to reorder  \(Shortcut.switchMode.label) next shelf").font(.system(size: 10.5)).foregroundStyle(ink.fg.opacity(0.3)) }
             } else if m.appItems.indices.contains(m.selection) {
                 chip("↩ open \(appDisplayName(m.appItems[m.selection]))", symbol: "app", color: .accentColor)
             } else if let t = m.toolItems.indices.contains(m.selection - m.appItems.count) ? m.toolItems[m.selection - m.appItems.count] : nil {
@@ -507,7 +517,7 @@ struct PickerView: View {
             chip("⌘↩ \(t.name)", symbol: t.symbol, color: t.category.color)
         } else if queue.active {
             chip(queue.items.isEmpty ? "Queue on · copy things to add them" : "Queue · \(queue.items.count) left · ⌘V pastes the next", symbol: "square.stack.3d.down.right.fill", color: .green)
-        } else {
+        } else if m.notchGap == 0 {
             Text("↩ paste  ⌘-click multi  1–9 quick  space preview").font(.system(size: 10.5)).foregroundStyle(ink.fg.opacity(0.3))
         }
     }
