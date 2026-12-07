@@ -30,6 +30,8 @@ final class PickerModel: ObservableObject {
     @Published var collection: String? = nil { didSet { if collection != oldValue { selection = 0 } } }
     @Published var pinnedOnly = false { didSet { if pinnedOnly != oldValue { selection = 0 } } }
     @Published var selection = 0
+    @Published var topInset: CGFloat = 0 // the notch's height on the shelf's screen
+    var shelfHeight: CGFloat { shelfSize.height + topInset + (previewing && mode == .clips ? previewHeight : 0) + (mode == .glance ? glanceExtra : 0) }
     @Published var shown = false
     @Published var previewing = false
     @Published var trusted = true
@@ -60,9 +62,10 @@ final class PickerModel: ObservableObject {
     // Shortcuts mode: your tiles, or every matching tool while searching.
     var toolItems: [Tool] {
         let q = query.trimmingCharacters(in: .whitespaces)
+        if mode == .glance { return [] }
         return q.isEmpty ? ToolStore.shared.favorites.compactMap(tool) : allTools.filter { $0.matches(q) }
     }
-    var appItems: [URL] { mode == .shortcuts ? InstalledApps.shared.matching(query) : [] } // apps after the tools while searching
+    var appItems: [URL] { mode == .clips ? [] : InstalledApps.shared.matching(query) } // apps come first while searching
     var pickedClips: [Clip] { picked.compactMap { id in Store.shared.clips.first { $0.id == id } } }
     var isHistoryTab: Bool { filter == nil && collection == nil && !pinnedOnly }
 
@@ -376,6 +379,7 @@ struct PickerView: View {
     @ObservedObject var caffeine = Caffeine.shared
     @ObservedObject var m: PickerModel
     @ObservedObject var notch = NotchModel.shared
+    @AppStorage("shelfOrder") var shelfOrder = ""
     @ObservedObject var apps = InstalledApps.shared // the ↩ hint names the selected app once the list has loaded
     @AppStorage("lightShelf") var light = false
     @FocusState var focused: Bool
@@ -391,6 +395,8 @@ struct PickerView: View {
             pillRow
             if m.mode == .shortcuts {
                 ShortcutsRow(m: m)
+            } else if m.mode == .glance && !m.query.isEmpty {
+                glanceApps
             } else if m.mode == .glance {
                 // The notch panel, on a dark card so it reads on the light shelf too. Files dropped here go in the tray.
                 NotchPanel(top: -6)
@@ -408,8 +414,8 @@ struct PickerView: View {
             }
             if m.previewing, m.mode == .clips, let sel = m.selected { PreviewPane(clip: sel, act: m.act) }
         }
-        .padding(.horizontal, 18 + 14).padding(.top, 14).padding(.bottom, 16)
-        .frame(width: shelfSize.width, height: shelfSize.height + (m.previewing && m.mode == .clips ? previewHeight : 0) + (m.mode == .glance ? glanceExtra : 0), alignment: .top)
+        .padding(.horizontal, 18 + 14).padding(.top, 14 + m.topInset).padding(.bottom, 16)
+        .frame(width: shelfSize.width, height: m.shelfHeight, alignment: .top)
         .background(ink.bg, in: NotchShape())
         .scaleEffect(x: m.shown ? 1 : 0.6, y: m.shown ? 1 : 0.1, anchor: .top)
         .opacity(m.shown ? 1 : 0)
@@ -419,6 +425,27 @@ struct PickerView: View {
         .onChange(of: m.shown) { _, s in if s { focused = true } }
         .onChange(of: m.naming) { _, n in if n != nil { nameFocused = true } else { focused = true } }
         .onAppear { focused = true }
+    }
+
+    // Glance while typing: matching apps, Return opens the selected one.
+    @ViewBuilder var glanceApps: some View {
+        let apps = m.appItems
+        if apps.isEmpty {
+            Text("No apps match “\(m.query)”").font(.system(size: 13)).foregroundStyle(ink.fg.opacity(0.4))
+                .frame(maxWidth: .infinity).frame(height: 112 + glanceExtra)
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(Array(apps.enumerated()), id: \.element) { j, app in
+                            AppTile(url: app, selected: j == m.selection).id(app.path).onTapGesture { m.act { openApp(app) } }
+                        }
+                    }
+                }
+                .onChange(of: m.selection) { _, s in if apps.indices.contains(s) { withAnimation { proxy.scrollTo(apps[s].path) } } }
+            }
+            .frame(height: 112 + glanceExtra, alignment: .top)
+        }
     }
 
     var emptyText: String {
@@ -444,17 +471,11 @@ struct PickerView: View {
 
     var queryRow: some View {
         HStack(spacing: 8) {
-            if m.mode == .glance {
-                Image(systemName: "rectangle.topthird.inset.filled").foregroundStyle(ink.fg.opacity(0.5))
-                Text("What's playing, what's next, and your file tray").font(.system(size: 14)).foregroundStyle(ink.fg.opacity(0.5))
-                Spacer()
-            } else {
             Image(systemName: "magnifyingglass").foregroundStyle(ink.fg.opacity(0.5))
-            TextField("", text: $m.query, prompt: Text(m.mode == .shortcuts ? "Search all tools…" : "Search…  (try app:safari, type:image, today)").foregroundStyle(ink.fg.opacity(0.35)))
+            TextField("", text: $m.query, prompt: Text(m.mode == .shortcuts ? "Search tools and apps…" : m.mode == .glance ? "Open an app…" : "Search…  (try app:safari, type:image, today)").foregroundStyle(ink.fg.opacity(0.35)))
                 .textFieldStyle(.plain).font(.system(size: 14)).foregroundStyle(ink.fg).focused($focused)
             if store.paused { Text("Paused").font(.caption).foregroundStyle(.orange) }
             status
-            }
             toolButton("folder.badge.plus", help: "New collection") { m.startNaming(.newCollection(nil)) }
             toolButton("square.grid.2x2", help: "Open all tools") { m.act { MainWindowController.shared.show(.home) } }
             toolButton("gearshape", help: "Settings (⌘,)") { m.onSettings() }
@@ -463,7 +484,11 @@ struct PickerView: View {
 
     // Right side of the search row: the most relevant thing right now.
     @ViewBuilder var status: some View {
-        if m.mode == .shortcuts {
+        if m.mode == .glance {
+            if m.appItems.indices.contains(m.selection) {
+                chip("↩ open \(appDisplayName(m.appItems[m.selection]))", symbol: "app", color: .accentColor)
+            }
+        } else if m.mode == .shortcuts {
             if m.query.isEmpty {
                 Text("1–9 run  ↩ open  drag to reorder  \(Shortcut.switchMode.label) next shelf").font(.system(size: 10.5)).foregroundStyle(ink.fg.opacity(0.3))
             } else if m.appItems.indices.contains(m.selection) {
@@ -506,19 +531,23 @@ struct PickerView: View {
 
     var modeSwitch: some View {
         HStack(spacing: 6) {
-            Pill(title: "Clipboard", count: nil, selected: m.mode == .clips, symbol: "doc.on.clipboard") { m.mode = .clips }
-                .help("\(Shortcut.switchMode.label) switches between Clipboard, Shortcuts and Glance · \(Shortcut.previousTab.label) \(Shortcut.nextTab.label) change tabs")
-            Pill(title: "Shortcuts", count: tools.favorites.count, selected: m.mode == .shortcuts, symbol: "square.grid.2x2.fill") { m.mode = .shortcuts }
-                .help("Your tools — \(shortcutsHotkeyLabel) opens the shelf here, \(Shortcut.switchMode.label) switches to it. Drag tools in from the main window.")
-                .onDrop(of: [.text], isTargeted: nil) { providers in
-                    loadToolID(providers) { id in
-                        if !tools.favorites.contains(id) { tools.addShortcut(id); addedToast(id) }
-                        m.mode = .shortcuts
-                    }
-                    return true
+            let _ = shelfOrder // redraw when the order changes in Settings
+            ForEach(ShelfMode.ordered) { mode in
+                let pill = Pill(title: mode.title, count: mode == .shortcuts ? tools.favorites.count : nil, selected: m.mode == mode, symbol: mode.symbol) { m.mode = mode }
+                switch mode {
+                case .clips: pill.help("\(Shortcut.switchMode.label) moves to the next shelf tab · \(Shortcut.previousTab.label) \(Shortcut.nextTab.label) change clipboard tabs")
+                case .shortcuts:
+                    pill.help("Your tools — \(shortcutsHotkeyLabel) opens the shelf here. Drag tools in from the main window.")
+                        .onDrop(of: [.text], isTargeted: nil) { providers in
+                            loadToolID(providers) { id in
+                                if !tools.favorites.contains(id) { tools.addShortcut(id); addedToast(id) }
+                                m.mode = .shortcuts
+                            }
+                            return true
+                        }
+                case .glance: pill.help("What's playing, your next meeting, timers and the file tray — the same as hovering the notch. Type to open an app.")
                 }
-            Pill(title: "Glance", count: nil, selected: m.mode == .glance, symbol: "rectangle.topthird.inset.filled") { m.mode = .glance }
-                .help("What's playing, your next meeting, timers and the file tray — the same as hovering the notch")
+            }
             Rectangle().fill(ink.fg.opacity(0.15)).frame(width: 1, height: 20).padding(.horizontal, 2)
         }
         .fixedSize() // the hint text beside it gives way, never the tab names
@@ -528,7 +557,7 @@ struct PickerView: View {
         if m.mode == .glance {
             HStack(spacing: 6) {
                 modeSwitch
-                Text("Also opens when you hover the notch · drop files here to park them").font(.system(size: 12)).foregroundStyle(ink.fg.opacity(0.45)).lineLimit(1)
+                Text("Type to open an app · drop files here to park them").font(.system(size: 12)).foregroundStyle(ink.fg.opacity(0.45)).lineLimit(1)
                 Spacer()
             }
             .frame(height: 30)

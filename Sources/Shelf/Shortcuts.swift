@@ -4,7 +4,19 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum ShelfMode: CaseIterable { case clips, shortcuts, glance } // glance: the notch panel (song, next meeting, timers, tray)
+enum ShelfMode: String, CaseIterable, Identifiable { // glance: the notch panel (song, next meeting, timers, tray)
+    case clips, shortcuts, glance
+    var id: String { rawValue }
+    var title: String { switch self { case .clips: "Clipboard"; case .shortcuts: "Shortcuts"; case .glance: "Glance" } }
+    var symbol: String { switch self { case .clips: "doc.on.clipboard"; case .shortcuts: "square.grid.2x2.fill"; case .glance: "rectangle.topthird.inset.filled" } }
+    // The order of the tabs in the shelf and for Tab, set in Settings as "glance,clips,shortcuts".
+    static var ordered: [ShelfMode] {
+        let saved = (UserDefaults.standard.string(forKey: "shelfOrder") ?? "").split(separator: ",").compactMap { ShelfMode(rawValue: String($0)) }
+        var seen = Set<ShelfMode>()
+        return (saved + allCases).filter { seen.insert($0).inserted }
+    }
+    static func saveOrder(_ o: [ShelfMode]) { UserDefaults.standard.set(o.map(\.rawValue).joined(separator: ","), forKey: "shelfOrder") }
+}
 let glanceExtra: CGFloat = 34 // the shelf is this much taller on the Glance tab
 
 // MARK: - Shortcut list (stored as ToolStore.favorites, in order)

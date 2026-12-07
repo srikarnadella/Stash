@@ -109,6 +109,10 @@ func runSelfTest() {
     let code = URL(fileURLWithPath: "/Applications/Visual Studio Code.app")
     apps.all.append(code); apps.bundleIDs[code] = "com.microsoft.vscode"
     precondition(apps.matching("vscode") == [code]) // found by bundle ID
+    let savedOrder = UserDefaults.standard.string(forKey: "shelfOrder")
+    UserDefaults.standard.set("glance,bogus,clips", forKey: "shelfOrder")
+    precondition(ShelfMode.ordered == [.glance, .clips, .shortcuts]) // unknown names dropped, missing tabs appended
+    UserDefaults.standard.set(savedOrder, forKey: "shelfOrder")
     // tools
     precondition(Set(allTools.map(\.id)).count == allTools.count && allTools.count == 53)
     // PDF → Markdown: sizes become heading levels, bullets become lists, wrapped lines and hyphens rejoin,

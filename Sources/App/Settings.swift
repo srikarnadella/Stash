@@ -93,6 +93,8 @@ struct SettingsView: View {
                 Button("Show Welcome Guide") { showWelcome() }
             }
 
+            ShelfOrderSection()
+
             Section {
                 ForEach(Shortcut.allCases.filter(\.global)) { s in LabeledContent(s.title) { ShortcutRecorder(s) } }
             } header: { Text("Keyboard shortcuts · in any app") } footer: {
@@ -170,5 +172,29 @@ struct SettingsView: View {
             Button("Clear History", role: .destructive) { Store.shared.clearUnpinned() }
         } message: { Text("Favorites and collections are kept. You can undo with ⌘Z in the shelf.") }
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in trusted = AXIsProcessTrusted() }
+    }
+}
+
+// Settings → Shelf tabs: the order of Clipboard, Shortcuts and Glance in the shelf and for Tab.
+struct ShelfOrderSection: View {
+    @AppStorage("shelfOrder") var stored = ""
+    var body: some View {
+        let order = { let _ = stored; return ShelfMode.ordered }()
+        Section {
+            ForEach(Array(order.enumerated()), id: \.element) { i, mode in
+                HStack {
+                    Label(mode.title, systemImage: mode.symbol)
+                    Spacer()
+                    Button { move(order, i, -1) } label: { Image(systemName: "chevron.up") }.disabled(i == 0).help("Move left")
+                    Button { move(order, i, 1) } label: { Image(systemName: "chevron.down") }.disabled(i == order.count - 1).help("Move right")
+                }
+                .buttonStyle(.borderless)
+            }
+        } header: { Text("Shelf tabs") } footer: {
+            Text("The order of the tabs in the shelf, left to right. \(Shortcut.switchMode.label) moves through them in this order.").foregroundStyle(.secondary)
+        }
+    }
+    func move(_ order: [ShelfMode], _ i: Int, _ by: Int) {
+        var o = order; o.swapAt(i, i + by); ShelfMode.saveOrder(o)
     }
 }

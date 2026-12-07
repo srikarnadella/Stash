@@ -50,7 +50,7 @@ enum Shortcut: String, CaseIterable, Identifiable {
         case .openShortcuts: "Open Shortcuts"
         case .pasteRecent: "Paste a recent clip"
         case .windowSnap: "Window Snap"
-        case .switchMode: "Next shelf (Clipboard → Shortcuts → Glance)"
+        case .switchMode: "Next shelf tab"
         case .nextTab: "Next tab"
         case .previousTab: "Previous tab"
         case .preview: "Preview the selected clip"

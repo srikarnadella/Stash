@@ -247,13 +247,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let chars = e.charactersIgnoringModifiers?.lowercased() ?? ""
         // A shortcut set to a plain key (Space, a letter) only counts while the search box is empty.
         let pressed = { (s: Shortcut) in s.combo.matches(e) && (!s.combo.typesText || m.query.isEmpty) }
-        if pressed(.switchMode) { m.mode = ShelfMode.allCases[(ShelfMode.allCases.firstIndex(of: m.mode)! + 1) % ShelfMode.allCases.count]; return true }
-        if m.mode == .shortcuts { return handleShortcutKey(e, cmd: cmd, chars: chars) }
-        if m.mode == .glance {
-            if e.keyCode == 53 { hide(); return true }
-            if cmd, chars == "," { openSettings(); return true }
-            return false
-        }
+        if pressed(.switchMode) { let o = ShelfMode.ordered; m.mode = o[(o.firstIndex(of: m.mode)! + 1) % o.count]; return true }
+        if m.mode != .clips { return handleShortcutKey(e, cmd: cmd, chars: chars) } // Glance: typing searches apps
         let items = m.results
         if pressed(.nextTab) { m.stepTab(1); return true }
         if pressed(.previousTab) { m.stepTab(-1); return true }
@@ -299,7 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // Apps come first while searching, then tools.
         let app = apps.indices.contains(m.selection) ? apps[m.selection] : nil
         let sel = items.indices.contains(m.selection - apps.count) ? items[m.selection - apps.count] : nil
-        if let n = Int(chars), (1...9).contains(n), !cmd, m.query.isEmpty {
+        if let n = Int(chars), (1...9).contains(n), !cmd, m.query.isEmpty, m.mode == .shortcuts {
             if items.indices.contains(n - 1) { m.act { launch(items[n - 1]) } }
             return true
         }
@@ -318,7 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func resize() {
         guard panel != nil else { return }
         var f = panel.frame
-        let h = shelfSize.height + (model.previewing && model.mode == .clips ? previewHeight : 0) + (model.mode == .glance ? glanceExtra : 0)
+        let h = model.shelfHeight
         f.origin.y = f.maxY - h
         f.size.height = h
         panel.setFrame(f, display: true)
@@ -371,7 +366,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func placeAtTop() {
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main!
         let f = screen.frame
-        panel.setFrame(NSRect(x: f.midX - shelfSize.width / 2, y: f.maxY - panel.frame.height, width: shelfSize.width, height: panel.frame.height), display: true)
+        model.topInset = screen.safeAreaInsets.top // on a notched screen, the content starts below the notch
+        let h = model.shelfHeight
+        panel.setFrame(NSRect(x: f.midX - shelfSize.width / 2, y: f.maxY - h, width: shelfSize.width, height: h), display: true)
     }
 
     func hide() {
@@ -540,7 +537,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if env["MOCK_QUEUE"] != nil { PasteQueue.shared.items = Array(s.clips.prefix(3)); PasteQueue.shared.active = true }
         if env["MOCK_UNDO"] != nil { s.undoAvailable = true }
         if env["MOCK_NAMING"] != nil { model.startNaming(.newCollection(nil)) }
-        if env["MOCK_MODE"] == "glance" { model.mode = .glance; mockSong() }
+        if env["MOCK_MODE"] == "glance" { model.mode = .glance; model.query = env["MOCK_QUERY"] ?? ""; InstalledApps.shared.refresh(); mockSong() }
         if env["MOCK_MODE"] == "shortcuts" { model.mode = .shortcuts; model.query = env["MOCK_QUERY"] ?? ""; InstalledApps.shared.refresh() }
         if env["MOCK_WHITE"] != nil { // a plain white page behind the shelf
             let w = NSWindow(contentRect: NSScreen.main!.frame, styleMask: .borderless, backing: .buffered, defer: false)

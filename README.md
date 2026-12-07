@@ -23,7 +23,7 @@ Clipboard history, a Shortcuts shelf, a live notch and a toolbox of 53 tools for
 |---|---|
 | ⌃⌘V | **Clipboard** — everything you've copied: text, links, images (searchable by the text inside them), files, colors |
 | ⌃⌘B | **Shortcuts** — your chosen tools as tiles; 1–9 runs one. Type to search every tool *and* your apps: matching apps come first, so `vscode` ↩ opens VS Code |
-| Tab | cycles Clipboard → Shortcuts → **Glance** (the notch panel: song, next meeting, timers, file tray) |
+| Tab | cycles Clipboard → Shortcuts → **Glance** (the notch panel: song, next meeting, timers, file tray, app search); reorder the tabs in **Settings → Shelf tabs** |
 | ⌘← ⌘→ | changes Clipboard tab (Favorites, History, kinds, collections) |
 | ⌃⌘1…⌃⌘0 | pastes a recent clip without opening anything |
 
