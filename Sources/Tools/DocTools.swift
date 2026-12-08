@@ -138,21 +138,22 @@ struct MergePDFTool: View {
                  ready: { $0.count >= 2 }, options: {
             Text("Files are joined top to bottom. Use the ↑ arrows to change the order. Images become full pages.")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
-        }, batch: { files in
-            try await offMain {
-                let out = PDFDocument()
-                for f in files {
-                    if UTType(filenameExtension: f.pathExtension)?.conforms(to: .pdf) == true {
-                        let d = try loadPDF(f)
-                        for i in 0..<d.pageCount { if let p = d.page(at: i)?.copy() as? PDFPage { out.insert(p, at: out.pageCount) } }
-                    } else if let img = NSImage(contentsOf: f), let p = PDFPage(image: img) {
-                        out.insert(p, at: out.pageCount)
-                    }
-                }
-                return [try save(out, as: "Merged PDF")]
-            }
-        })
+        }, batch: { files in [try await offMain { try mergeToPDF(files) }] })
     }
+}
+
+// PDFs and images joined in order into one PDF in Downloads. Shared by Merge PDFs and the file tray.
+func mergeToPDF(_ files: [URL]) throws -> URL {
+    let out = PDFDocument()
+    for f in files {
+        if UTType(filenameExtension: f.pathExtension)?.conforms(to: .pdf) == true {
+            let d = try loadPDF(f)
+            for i in 0..<d.pageCount { if let p = d.page(at: i)?.copy() as? PDFPage { out.insert(p, at: out.pageCount) } }
+        } else if let img = NSImage(contentsOf: f), let p = PDFPage(image: img) {
+            out.insert(p, at: out.pageCount)
+        }
+    }
+    return try save(out, as: "Merged PDF")
 }
 
 // MARK: - Page grid (organize / extract / delete)
@@ -620,13 +621,12 @@ struct CompressPDFTool: View {
         FileTool(types: [.pdf], action: "Compress", prompt: "Drop PDFs", savings: true, options: {
             Text("Re-saves pictures as screen-quality JPEGs. Text stays sharp and selectable. PDFs that are mostly text may not get much smaller.")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
-        }, each: { url in
-            try await offMain {
-                let doc = try loadPDF(url)
-                let out = try save(doc, as: "\(baseName(url)) (compressed)", options: [.saveImagesAsJPEGOption: true, .optimizeImagesForScreenOption: true])
-                if fileSize(out) >= fileSize(url) { try? FileManager.default.removeItem(at: out); return url } // already as small as it gets
-                return out
-            }
-        })
+        }, each: { url in try await offMain { try compressPDF(url) } })
     }
+}
+
+func compressPDF(_ url: URL) throws -> URL {
+    let out = try save(try loadPDF(url), as: "\(baseName(url)) (compressed)", options: [.saveImagesAsJPEGOption: true, .optimizeImagesForScreenOption: true])
+    if fileSize(out) >= fileSize(url) { try? FileManager.default.removeItem(at: out); return url } // already as small as it gets
+    return out
 }

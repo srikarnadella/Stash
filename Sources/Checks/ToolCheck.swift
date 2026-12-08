@@ -147,6 +147,14 @@ func runToolCheck() {
         let zip = tmp.appendingPathComponent("a.zip")
         let z = try wait { await shell("/usr/bin/ditto", ["-c", "-k", "--keepParent", pdf.path, zip.path]) }
         check(z.code == 0 && fileSize(zip) > 0, "zip")
+        print("Tray batch jobs")
+        for job in trayJobs {
+            let files = [jpg, pdf, docx, mov].filter(job.accepts)
+            guard files.count >= job.minimum else { continue }
+            // Like the tray: a file that fails (the sample PDF has no text for Markdown) is skipped, the rest still run.
+            let outs = (job.combine ? [files] : files.map { [$0] }).compactMap { f in try? wait { try await job.run(f) } }
+            check(!outs.isEmpty && outs.allSatisfy { FileManager.default.fileExists(atPath: $0.path) && fileSize($0) > 0 }, job.title(files.count))
+        }
         let dl = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
         check(outputDir.standardizedFileURL.path == tmp.standardizedFileURL.path && outputDir.path != dl.path, "check wrote only to its temp folder")
         print("toolcheck ok")

@@ -70,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Welcome Guide", action: #selector(showOnboarding), keyEquivalent: "").target = self
         menu.addItem(withTitle: "About Stash", action: #selector(showAbout), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
 
@@ -95,7 +96,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !UserDefaults.standard.bool(forKey: "onboarded") { showOnboarding() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { updateSpotlight() }
         fixLoginItemLocation()
+        Updater.shared.start()
     }
+
+    @MainActor @objc func checkForUpdates() { Updater.shared.check(manual: true) }
 
     func applicationWillTerminate(_ n: Notification) {
         Store.shared.purgeTrash()
@@ -127,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         submenu("Stash", [
             item("About Stash", #selector(showAbout), "", target: self),
+            item("Check for Updates…", #selector(checkForUpdates), "", target: self),
             .separator(),
             item("Settings…", #selector(openSettings), ",", target: self),
             .separator(),

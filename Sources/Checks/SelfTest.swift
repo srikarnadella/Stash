@@ -182,6 +182,13 @@ func runSelfTest() {
     let rotated = transformed(img.cgImage!, 1)!
     precondition(rotated.width == 100 && rotated.height == 200)
     precondition(bucket(for: URL(fileURLWithPath: "/x/a.HEIC")) == "Images" && bucket(for: URL(fileURLWithPath: "/x/a.dmg")) == "Installers" && bucket(for: URL(fileURLWithPath: "/x/a.zzz")) == "Other")
+    // updates and tray jobs
+    precondition(isNewer("v3.2.10", than: "3.2.9") && isNewer("3.3", than: "3.2.4") && !isNewer("3.2", than: "3.2.0") && !isNewer("v3.2.4", than: "3.2.4") && !isNewer("3.1.9", than: "3.2"))
+    let jobFiles = ["a.png", "b.jpg", "c.pdf", "d.mov", "e.docx", "f.txt"].map { URL(fileURLWithPath: "/tmp/\($0)") }
+    let applies = Dictionary(uniqueKeysWithValues: trayJobs.map { ($0.title(1), jobFiles.filter($0.accepts).map(\.lastPathComponent)) })
+    precondition(applies["Compress 1 Image"] == ["a.png", "b.jpg"] && applies["Convert 1 Image to JPEG"] == ["a.png"] && applies["Compress 1 PDF"] == ["c.pdf"])
+    precondition(applies["Merge 1 Files into One PDF"] == ["a.png", "b.jpg", "c.pdf"] && applies["Compress 1 Video"] == ["d.mov"] && applies["Zip It"]?.count == 6)
+    precondition(applies["Convert 1 File to Markdown"] == ["c.pdf", "e.docx"])
     print("selftest ok")
     exit(0)
 }

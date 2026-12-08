@@ -9,6 +9,7 @@ import CoreAudio
 import AudioToolbox
 import IOKit.ps
 import UniformTypeIdentifiers
+import AVFoundation
 
 struct NextEvent { var title: String; var start: Date; var end: Date; var color: Color }
 
@@ -88,6 +89,30 @@ final class NotchModel: ObservableObject {
     func airDrop() {
         NSApp.activate()
         NSSharingService(named: .sendViaAirDrop)?.perform(withItems: tray)
+    }
+
+    // Runs a batch job on the tray files it applies to. Results go to Downloads and take their inputs' places in the tray.
+    @Published var trayBusy: String?
+    func run(_ job: TrayJob) {
+        let files = tray.filter(job.accepts)
+        guard trayBusy == nil, files.count >= job.minimum else { return }
+        trayBusy = job.title(files.count)
+        Task { @MainActor in
+            defer { trayBusy = nil }
+            var outs: [URL] = [], failure: Error?
+            if job.combine {
+                do { outs = [try await job.run(files)] } catch { failure = error }
+            } else {
+                for f in files { do { outs.append(try await job.run([f])) } catch { failure = error } }
+            }
+            guard !outs.isEmpty else { return toast(failure?.localizedDescription ?? "Nothing to do", symbol: "exclamationmark.triangle.fill") }
+            let at = tray.firstIndex(of: files[0]) ?? tray.count
+            var t = tray.filter { !files.contains($0) }
+            t.insert(contentsOf: outs.filter { !t.contains($0) }, at: min(at, t.count))
+            tray = t
+            let failed = job.combine ? 0 : files.count - outs.count
+            toast("\(job.done) · saved to Downloads" + (failed > 0 ? " · \(failed) failed" : ""), symbol: failed > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+        }
     }
 
     // MARK: Calendar
@@ -440,6 +465,7 @@ struct NotchPanel: View {
                 Spacer()
                 Button { m.chooseFiles() } label: { Image(systemName: "plus.circle") }.buttonStyle(.plain).help("Add files… (or double-click the tray)")
                 if !m.tray.isEmpty {
+                    TrayJobsMenu { Image(systemName: m.trayBusy == nil ? "wand.and.stars" : "hourglass") }.help(m.trayBusy ?? "Batch: compress, convert, merge or zip the tray")
                     Button { m.airDrop() } label: { Image(systemName: "dot.radiowaves.up.forward") }.buttonStyle(.plain).help("AirDrop everything")
                     Button { m.tray = [] } label: { Image(systemName: "xmark.circle") }.buttonStyle(.plain).help("Empty the tray (files stay where they are)")
                 }
@@ -548,6 +574,8 @@ struct FileTrayTool: View {
                 PrimaryButton(title: "Add Files…", symbol: "plus") { m.chooseFiles() }
                 SecondaryButton(title: "Open in the Notch", symbol: "rectangle.topthird.inset.filled") { Notch.shared.openPinned() }
                 if !m.tray.isEmpty {
+                    TrayJobsMenu { Label(m.trayBusy.map { "\($0)…" } ?? "Batch Actions", systemImage: "wand.and.stars") }
+                        .controlSize(.large)
                     SecondaryButton(title: "AirDrop All", symbol: "dot.radiowaves.up.forward") { m.airDrop() }
                     SecondaryButton(title: "Empty the Tray", symbol: "xmark.circle") { m.tray = [] }
                 }
@@ -555,5 +583,54 @@ struct FileTrayTool: View {
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }.frame(width: 240)
         }
+    }
+}
+
+// MARK: - Tray batch jobs
+
+func isType(_ u: URL, _ t: UTType) -> Bool { UTType(filenameExtension: u.pathExtension)?.conforms(to: t) == true }
+func plural(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
+
+struct TrayJob {
+    let title: (Int) -> String   // menu title for this many matching files
+    let done: String
+    var minimum = 1
+    var combine = false          // all files into one result, or one result per file
+    let accepts: (URL) -> Bool
+    let run: ([URL]) async throws -> URL
+}
+
+let trayJobs: [TrayJob] = [
+    TrayJob(title: { "Compress \(plural($0, "Image"))" }, done: "Compressed", accepts: { isType($0, .image) }, run: { f in
+        let src = imageType(f[0])
+        return try await offMain { try reencode(f[0], as: [.jpeg, .heic, .png].contains(src) ? src : .jpeg, quality: 0.72, name: "\(baseName(f[0])) (compressed)") }
+    }),
+    TrayJob(title: { "Convert \(plural($0, "Image")) to JPEG" }, done: "Converted", accepts: { isType($0, .image) && !isType($0, .jpeg) },
+            run: { f in try await offMain { try reencode(f[0], as: .jpeg, name: baseName(f[0])) } }),
+    TrayJob(title: { "Remove Metadata from \(plural($0, "Image"))" }, done: "Metadata removed", accepts: { isType($0, .image) },
+            run: { f in try await offMain { try stripMetadata(f[0]) } }),
+    TrayJob(title: { "Compress \(plural($0, "PDF"))" }, done: "Compressed", accepts: { isType($0, .pdf) },
+            run: { f in try await offMain { try compressPDF(f[0]) } }),
+    TrayJob(title: { "Merge \($0) Files into One PDF" }, done: "Merged", minimum: 2, combine: true,
+            accepts: { isType($0, .pdf) || isType($0, .image) }, run: { f in try await offMain { try mergeToPDF(f) } }),
+    TrayJob(title: { "Compress \(plural($0, "Video"))" }, done: "Compressed", accepts: { isType($0, .movie) },
+            run: { f in try await exportAsset(f[0], preset: AVAssetExportPresetHEVC1920x1080, name: "\(baseName(f[0])) (compressed)", type: .mp4, ext: "mp4") }),
+    TrayJob(title: { "Convert \(plural($0, "File")) to Markdown" }, done: "Converted", accepts: canConvertToMarkdown, run: { f in try await convertToMarkdown(f[0]) }),
+    TrayJob(title: { "Zip \($0 == 1 ? "It" : "All \($0)")" }, done: "Zipped", combine: true, accepts: { _ in true }, run: { f in try await zipItems(f) }),
+]
+
+// The jobs that apply to what's in the tray now, as a menu. Shared by the notch panel and the File Tray tool.
+struct TrayJobsMenu<L: View>: View {
+    @ObservedObject var m = NotchModel.shared
+    @ViewBuilder let label: () -> L
+    var body: some View {
+        Menu {
+            ForEach(trayJobs.indices, id: \.self) { i in
+                let j = trayJobs[i], n = m.tray.filter(j.accepts).count
+                if n >= j.minimum { Button(j.title(n)) { m.run(j) } }
+            }
+        } label: { label() }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .disabled(m.trayBusy != nil)
     }
 }

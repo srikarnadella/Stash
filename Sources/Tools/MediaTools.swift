@@ -464,7 +464,6 @@ struct ConvertAudioTool: View {
 
 // MARK: - Screenshot
 
-@discardableResult
 // From Shortcuts: pick an area, then say whether it landed on the clipboard (Esc cancels quietly).
 func quickScreenshot() async {
     let before = NSPasteboard.general.changeCount

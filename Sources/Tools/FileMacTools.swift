@@ -174,22 +174,27 @@ struct ZipTool: View {
                 }
                 return outs
             }
-            let out = uniqueURL(files.count == 1 ? files[0].deletingPathExtension().lastPathComponent : "Archive", "zip")
-            if files.count == 1 {
-                let r = await shell("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", files[0].path, out.path])
-                guard r.code == 0 else { throw ToolError(r.out) }
-            } else {
-                // ditto zips one item, so gather everything into a temporary folder first.
-                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("stash-zip-\(UUID().uuidString)/\(baseName(out))")
-                try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-                defer { try? FileManager.default.removeItem(at: tmp.deletingLastPathComponent()) }
-                for f in files { try FileManager.default.copyItem(at: f, to: tmp.appendingPathComponent(f.lastPathComponent)) }
-                let r = await shell("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", tmp.path, out.path])
-                guard r.code == 0 else { throw ToolError(r.out) }
-            }
-            return [out]
+            return [try await zipItems(files)]
         })
     }
+}
+
+// One file becomes Name.zip; several become Archive.zip. Shared by Zip & Unzip and the file tray.
+func zipItems(_ files: [URL]) async throws -> URL {
+    let out = uniqueURL(files.count == 1 ? files[0].deletingPathExtension().lastPathComponent : "Archive", "zip")
+    if files.count == 1 {
+        let r = await shell("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", files[0].path, out.path])
+        guard r.code == 0 else { throw ToolError(r.out) }
+    } else {
+        // ditto zips one item, so gather everything into a temporary folder first.
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("stash-zip-\(UUID().uuidString)/\(baseName(out))")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp.deletingLastPathComponent()) }
+        for f in files { try FileManager.default.copyItem(at: f, to: tmp.appendingPathComponent(f.lastPathComponent)) }
+        let r = await shell("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", tmp.path, out.path])
+        guard r.code == 0 else { throw ToolError(r.out) }
+    }
+    return out
 }
 
 // MARK: - Organize Downloads

@@ -2,7 +2,7 @@
 
 # Stash
 
-Clipboard history, a Shortcuts shelf, a live notch and a toolbox of 53 tools for macOS — all local. No accounts, no uploads; nothing leaves your Mac (the exceptions: the Network Speed Test uses Apple's built-in `networkQuality`, Download Video fetches the link you give it, and Spotify album art comes from Spotify).
+Clipboard history, a Shortcuts shelf, a live notch and a toolbox of 53 tools for macOS — all local. No accounts, no uploads; nothing leaves your Mac (the exceptions: the Network Speed Test uses Apple's built-in `networkQuality`, Download Video fetches the link you give it, Spotify album art comes from Spotify, and the daily update check asks GitHub for the latest release).
 
 ![The shelf in Clipboard mode](docs/screenshots/shelf-clipboard.png)
 
@@ -14,6 +14,8 @@ Clipboard history, a Shortcuts shelf, a live notch and a toolbox of 53 tools for
 2. Open Stash from Applications. macOS will say it can't verify the app (it isn't notarized by Apple). Click **Done**, then open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to Stash and confirm. You only do this once.
 3. When Stash asks, turn on **Accessibility** for it so it can paste for you.
 4. Press **⌃⌘V** to open your clipboard history.
+
+Stash checks for updates once a day and asks before installing (menu-bar icon → **Check for Updates…**; turn it off in Settings).
 
 ## What it does
 
@@ -38,7 +40,7 @@ Shortcuts tiles are yours to arrange: right-click → **Customize Tile…** to m
 
 ![Shortcuts with the music player](docs/screenshots/shelf-player.png)
 
-**The notch** comes alive: album art and levels beside it while music plays, a running timer, and a moment of volume or charging as they change. Hover it for the song with progress and controls, your next meeting, quick timers, and a file tray you can drag files onto and AirDrop from. The same panel is the shelf's **Glance** tab. Double-click the tray (or click **+**) to pick several files in Finder. Right-click a PDF, Word or PowerPoint file in the tray, or a copied one in Clipboard, for **Copy as Markdown**. Each part can be turned off in Settings.
+**The notch** comes alive: album art and levels beside it while music plays, a running timer, and a moment of volume or charging as they change. Hover it for the song with progress and controls, your next meeting, quick timers, and a file tray you can drag files onto and AirDrop from. The same panel is the shelf's **Glance** tab. Double-click the tray (or click **+**) to pick several files in Finder. The tray's ✨ button runs a batch job on everything in it: compress images, PDFs or videos, convert images to JPEG, strip photo metadata, convert to Markdown, merge into one PDF, or zip it all. Results land in Downloads and take their originals' places in the tray. Right-click a PDF, Word or PowerPoint file in the tray, or a copied one in Clipboard, for **Copy as Markdown**. Each part can be turned off in Settings.
 
 ![The notch panel](docs/screenshots/notch-panel.png)
 

@@ -63,6 +63,7 @@ struct SettingsView: View {
     @AppStorage("notchPlayer") var notchPlayer = true
     @AppStorage("notchHover") var notchHover = true
     @AppStorage("notchHUD") var notchHUD = true
+    @AppStorage("autoUpdate") var autoUpdate = true
     @AppStorage("ignoredApps") var ignored = ""
     @AppStorage("screenshotsOn") var shotsOn = false
     @AppStorage("screenshotFolder") var shotFolder = ""
@@ -90,6 +91,8 @@ struct SettingsView: View {
                 Toggle("Show tools in Spotlight", isOn: $spotlightTools)
                     .onChange(of: spotlightTools) { updateSpotlight() }
                     .help("Search “compress pdf” or “stay awake” with ⌘Space. Only tools are listed — never your clipboard.")
+                Toggle("Check for updates automatically", isOn: $autoUpdate)
+                    .help("Once a day, asks GitHub whether there's a newer Stash. Installing always asks first.")
                 Button("Show Welcome Guide") { showWelcome() }
             }
 
