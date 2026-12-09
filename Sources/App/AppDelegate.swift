@@ -337,7 +337,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc func show() { show(mode: .clips) }
 
-    func show(mode: ShelfMode) {
+    func show(mode: ShelfMode) { show(mode: mode, key: true) }
+
+    // Hovering the notch: the shelf drops down on Glance without taking the keyboard, and goes away when the
+    // pointer leaves it. Clicking into it or pinning it makes it a normal shelf.
+    var hoverSession = false
+    func showFromHover() {
+        guard !(panel.isVisible && model.shown) else { return }
+        show(mode: .glance, key: false)
+        hoverSession = true
+    }
+
+    func hoverMoved(_ p: NSPoint) {
+        guard hoverSession, model.shown else { return }
+        if panel.isKeyWindow || model.pinned { hoverSession = false; return }
+        if NSEvent.pressedMouseButtons == 0 && !panel.frame.insetBy(dx: -12, dy: -12).contains(p) { hoverSession = false; hide() }
+    }
+
+    func show(mode: ShelfMode, key: Bool) {
+        hoverSession = false
         dropSession = false
         model.mode = mode
         model.query = ""
@@ -351,7 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         onboarding.triedShortcut = true
         panel.hasShadow = UserDefaults.standard.bool(forKey: "lightShelf")
         placeAtTop()
-        panel.makeKeyAndOrderFront(nil)
+        if key { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
         model.shown = true
     }
 

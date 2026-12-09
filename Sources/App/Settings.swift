@@ -85,8 +85,8 @@ struct SettingsView: View {
                 Picker("Shelf style", selection: $light) { Text("Dark").tag(false); Text("Light").tag(true) }.pickerStyle(.segmented)
                 Toggle("Show what's playing around the notch", isOn: $notchPlayer)
                     .help("Album art and levels beside the notch while Music or Spotify plays.")
-                Toggle("Open the notch panel on hover", isOn: $notchHover)
-                    .help("Song, next meeting, timers and a file tray. Drag files onto the notch to park them.")
+                Toggle("Open the shelf on Glance when you hover the notch", isOn: $notchHover)
+                    .help("Song, next meeting, timers and the file tray, with search and the other tabs. It closes when the pointer leaves, unless you click into it or pin it. Drag files at the notch to park them.")
                 Toggle("Show volume and charging in the notch", isOn: $notchHUD)
                 Toggle("Show tools in Spotlight", isOn: $spotlightTools)
                     .onChange(of: spotlightTools) { updateSpotlight() }

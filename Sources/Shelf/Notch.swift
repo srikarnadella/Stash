@@ -235,7 +235,9 @@ final class Notch {
         let m = NotchModel.shared, p = NSEvent.mouseLocation
         if e.type == .leftMouseDown { pressedInside = e.window === panel }
         if e.type == .leftMouseUp { pressedInside = false }
-        let shelfOpen = (NSApp.delegate as? AppDelegate)?.model.shown == true
+        let app = NSApp.delegate as? AppDelegate
+        let shelfOpen = app?.model.shown == true
+        if shelfOpen { app?.hoverMoved(p) }
         if pinned && m.expanded {
             let inside = panel.frame.contains(p)
             if inside && e.type == .mouseMoved { pinned = false } // from here on it behaves like a hover
@@ -255,7 +257,8 @@ final class Notch {
             // A short dwell, so passing the mouse over the notch on the way to the menu bar doesn't open it.
             let w = DispatchWorkItem { [weak self] in
                 self?.pendingOpen = nil
-                if let self, self.hot.contains(NSEvent.mouseLocation) { self.setOpen(true) }
+                // Hovering opens the full shelf on its Glance tab (the same panel, plus search and tabs).
+                if let self, self.hot.contains(NSEvent.mouseLocation) { self.setOpen(false); app?.showFromHover() }
             }
             pendingOpen = w
             DispatchQueue.main.asyncAfter(deadline: .now() + (fileDrag ? 0 : 0.12), execute: w)
