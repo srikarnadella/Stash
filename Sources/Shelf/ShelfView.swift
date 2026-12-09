@@ -12,7 +12,7 @@ import SQLite3
 // MARK: - Theme
 
 struct Ink { var fg: Color; var bg: Color; var card: Color; var light: Bool }
-let darkInk = Ink(fg: .white, bg: .black, card: Color(white: 0.13), light: false)
+let darkInk = Ink(fg: .white, bg: .black, card: Color(white: 0.09), light: false) // the notch panel's colors
 let lightInk = Ink(fg: .black, bg: Color(white: 0.96), card: .white, light: true)
 private struct InkKey: EnvironmentKey { static let defaultValue = darkInk }
 extension EnvironmentValues { var ink: Ink { get { self[InkKey.self] } set { self[InkKey.self] = newValue } } }
@@ -33,6 +33,7 @@ final class PickerModel: ObservableObject {
     @Published var notchGap: CGFloat = 0 // the notch's width on the shelf's screen; the search row keeps text out of it
     var shelfHeight: CGFloat { shelfSize.height + (previewing && mode == .clips ? previewHeight : 0) + (mode == .glance ? glanceExtra : 0) }
     @Published var shown = false
+    @Published var pinned = false // stays open when you click into another app
     @Published var previewing = false
     @Published var trusted = true
     @Published var picked: [UUID] = []   // multi-select, in pick order
@@ -151,9 +152,9 @@ struct Pill: View {
                 if let count { Text("\(count)").foregroundStyle((selected ? ink.bg : ink.fg).opacity(0.4)) }
             }
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(selected ? ink.bg : ink.fg.opacity(0.85))
+            .foregroundStyle(pillText(selected, ink))
             .padding(.horizontal, 12).frame(height: 30)
-            .background(selected ? ink.fg : ink.fg.opacity(0.1), in: Capsule())
+            .background(pillFill(selected, ink), in: Capsule())
         }.buttonStyle(.plain)
     }
 }
@@ -164,10 +165,40 @@ struct IconPill: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(selected ? ink.bg : ink.fg.opacity(0.85))
+                .foregroundStyle(pillText(selected, ink))
                 .frame(width: 30, height: 30)
-                .background(selected ? ink.fg : ink.fg.opacity(0.1), in: Circle())
+                .background(pillFill(selected, ink), in: Circle())
         }.buttonStyle(.plain)
+    }
+}
+
+// Dark shelf: the notch panel's look, a translucent white chip for the selection. Light shelf: solid, as before.
+func pillFill(_ selected: Bool, _ ink: Ink) -> Color { ink.light ? (selected ? ink.fg : ink.fg.opacity(0.1)) : ink.fg.opacity(selected ? 0.18 : 0.07) }
+func pillText(_ selected: Bool, _ ink: Ink) -> Color { ink.light ? (selected ? ink.bg : ink.fg.opacity(0.85)) : ink.fg.opacity(selected ? 1 : 0.6) }
+
+// A shelf tab: just its icon; the name slides out while the pointer is on it (and for the count, if any).
+struct ModePill: View {
+    let title: String, symbol: String, count: Int?, selected: Bool, action: () -> Void
+    @State private var hovering = false
+    @Environment(\.ink) var ink
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
+                if hovering {
+                    Text(title).font(.system(size: 13, weight: .medium)).fixedSize()
+                        .transition(.opacity.combined(with: .move(edge: .leading)))
+                    if let count { Text("\(count)").font(.system(size: 13, weight: .medium)).opacity(0.45) }
+                }
+            }
+            .foregroundStyle(pillText(selected, ink))
+            .padding(.horizontal, hovering ? 12 : 0).frame(minWidth: 34).frame(height: 30)
+            .background(pillFill(selected, ink), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { h in withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) { hovering = h } }
+        .accessibilityLabel(title)
     }
 }
 
@@ -226,6 +257,7 @@ struct Card: View {
         default: ink.card
         }
     }
+
 
     @ViewBuilder var content: some View {
         switch clip.kind {
@@ -484,6 +516,10 @@ struct PickerView: View {
             HStack(spacing: 8) {
             if notched { Spacer(minLength: 0) }
             status.lineLimit(1)
+            Button { m.pinned.toggle() } label: {
+                Image(systemName: m.pinned ? "pin.fill" : "pin").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(m.pinned ? Color.orange : ink.fg.opacity(0.55)).frame(width: 24, height: 24).contentShape(Rectangle())
+            }.buttonStyle(.plain).help(m.pinned ? "Unpin: close when you click elsewhere" : "Pin: keep the shelf open while you work in other apps")
             toolButton("folder.badge.plus", help: "New collection") { m.startNaming(.newCollection(nil)) }
             toolButton("square.grid.2x2", help: "Open all tools") { m.act { MainWindowController.shared.show(.home) } }
             toolButton("gearshape", help: "Settings (⌘,)") { m.onSettings() }
@@ -543,7 +579,7 @@ struct PickerView: View {
         HStack(spacing: 6) {
             let _ = shelfOrder // redraw when the order changes in Settings
             ForEach(ShelfMode.ordered) { mode in
-                let pill = Pill(title: mode.title, count: mode == .shortcuts ? tools.favorites.count : nil, selected: m.mode == mode, symbol: mode.symbol) { m.mode = mode }
+                let pill = ModePill(title: mode.title, symbol: mode.symbol, count: mode == .shortcuts ? tools.favorites.count : nil, selected: m.mode == mode) { m.mode = mode }
                 switch mode {
                 case .clips: pill.help("\(Shortcut.switchMode.label) moves to the next shelf tab · \(Shortcut.previousTab.label) \(Shortcut.nextTab.label) change clipboard tabs")
                 case .shortcuts:

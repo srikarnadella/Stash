@@ -30,6 +30,8 @@ Stash checks for updates once a day and asks before installing (menu-bar icon �
 | ⌘← ⌘→ | changes Clipboard tab (Favorites, History, kinds, collections) |
 | ⌃⌘1…⌃⌘0 | pastes a recent clip without opening anything |
 
+The shelf's tabs are icons; point at one to see its name. The pin in the search row keeps the shelf open while you work in other apps (pastes still go to the app underneath); Esc or the shortcut closes it and lets go of the pin.
+
 Every shortcut, in any app or inside the shelf, can be changed in **Settings → Keyboard shortcuts**: click it and press the keys you want.
 
 Clipboard extras: search filters (`app:safari type:image today >1w`), favorites and colored collections, titles, ⌘-click multi-paste, a paste queue, Quick Look (Space), text/color/image transforms, undo delete (⌘Z). Copies that password managers mark as secret are never saved.

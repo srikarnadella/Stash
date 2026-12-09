@@ -206,7 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func toggleShelf(_ mode: ShelfMode) {
-        if panel.isVisible && model.shown && model.mode == mode { hide() } else if panel.isVisible && model.shown { model.mode = mode } else { show(mode: mode) }
+        if panel.isVisible && model.shown && model.mode == mode { close() } else if panel.isVisible && model.shown { model.mode = mode } else { show(mode: mode) }
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -235,8 +235,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let host = NSHostingView(rootView: PickerView(m: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
         host.sizingOptions = [] // we size the panel ourselves (it grows downward for the preview)
         panel.contentView = host
-        model.onPick = { [weak self] clip, plain in self?.hide(); paste(clip, plain: plain) }
-        model.act = { [weak self] work in self?.hide(); DispatchQueue.main.async { work() } }
+        model.onPick = { [weak self] clip, plain in self?.hide(); paste(clip, plain: plain); self?.reshowIfPinned() }
+        model.act = { [weak self] work in self?.hide(); DispatchQueue.main.async { work(); self?.reshowIfPinned() } }
         model.onSettings = { [weak self] in self?.openSettings() }
         model.onPickColor = { [weak self] in self?.pickColor() }
         model.$previewing.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.resize() }.store(in: &bag)
@@ -293,7 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             else if let sel = m.selected { m.onPick(sel, shift) }
             return true
         case 53:
-            if m.previewing { m.previewing = false } else if !m.picked.isEmpty { m.picked = [] } else { hide() }
+            if m.previewing { m.previewing = false } else if !m.picked.isEmpty { m.picked = [] } else { close() }
             return true
         default: break
         }
@@ -314,7 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 124, 125: m.selection = min(m.selection + 1, max(items.count + apps.count - 1, 0)); return true
         case 123, 126: m.selection = max(m.selection - 1, 0); return true
         case 36, 76: if let sel { m.act { launch(sel) } } else if let app { m.act { openApp(app) } }; return true
-        case 53: if !m.query.isEmpty { m.query = "" } else { hide() }; return true
+        case 53: if !m.query.isEmpty { m.query = "" } else { close() }; return true
         case 51 where cmd && m.query.isEmpty: if let sel { ToolStore.shared.removeShortcut(sel.id) }; return true
         default: break
         }
@@ -387,13 +387,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.setFrame(NSRect(x: f.midX - shelfSize.width / 2, y: f.maxY - h, width: shelfSize.width, height: h), display: true)
     }
 
+    // Esc, the shortcut again, or Close: hides it and lets go of the pin. Pastes use hide() then reshowIfPinned().
+    func close() { model.pinned = false; hide() }
+
     func hide() {
         model.shown = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { if !self.model.shown { self.model.previewing = false; self.panel.orderOut(nil) } }
     }
 
+    // Pinned: after a paste or tool goes to the app underneath, the shelf comes back without taking the keyboard.
+    func reshowIfPinned() {
+        guard model.pinned else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            guard self.model.pinned, !self.model.shown else { return }
+            self.model.shown = true
+            self.panel.orderFrontRegardless()
+        }
+    }
+
     func windowDidResignKey(_ n: Notification) {
-        guard !isMock, (n.object as? NSWindow) === panel else { return }
+        guard !isMock, !model.pinned, (n.object as? NSWindow) === panel else { return }
         // Clicking into one of the shelf's popovers (Add tool, Customize Tile) moves focus there; keep the shelf open.
         DispatchQueue.main.async { if NSApp.keyWindow?.parent !== self.panel && NSApp.keyWindow !== self.panel { self.hide() } }
     }
