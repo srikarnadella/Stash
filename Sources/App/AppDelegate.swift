@@ -558,6 +558,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if env["MOCK_PLAYER"] != nil { mockSong() }
         if let mode = env["MOCK_NOTCH"] { // song (default), open, timer, volume
             let n = NotchModel.shared
+            n.pomodoro = env["MOCK_POMODORO"].flatMap(Int.init)
             Notch.shared.start()
             if mode == "timer" { n.timerEnd = Date().addingTimeInterval(12 * 60 + 34) }
             if mode == "volume" { n.hud = .init(symbol: "speaker.wave.2.fill", level: 0.6) }

@@ -189,6 +189,7 @@ func runSelfTest() {
     precondition(applies["Compress 1 Image"] == ["a.png", "b.jpg"] && applies["Convert 1 Image to JPEG"] == ["a.png"] && applies["Compress 1 PDF"] == ["c.pdf"])
     precondition(applies["Merge 1 Files into One PDF"] == ["a.png", "b.jpg", "c.pdf"] && applies["Compress 1 Video"] == ["d.mov"] && applies["Zip It"]?.count == 6)
     precondition(applies["Convert 1 File to Markdown"] == ["c.pdf", "e.docx"])
+    precondition((0..<8).map(pomodoroMinutes) == [25, 5, 25, 5, 25, 5, 25, 15])
     print("selftest ok")
     exit(0)
 }

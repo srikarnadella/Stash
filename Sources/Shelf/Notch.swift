@@ -11,6 +11,9 @@ import IOKit.ps
 import UniformTypeIdentifiers
 import AVFoundation
 
+// 25 minutes of focus on even phases, a 5-minute break on odd ones, and 15 after the fourth focus (phase 7).
+func pomodoroMinutes(_ phase: Int) -> Double { phase % 2 == 0 ? 25 : phase == 7 ? 15 : 5 }
+
 struct NextEvent { var title: String; var start: Date; var end: Date; var color: Color }
 
 final class NotchModel: ObservableObject {
@@ -44,20 +47,34 @@ final class NotchModel: ObservableObject {
 
     // MARK: Timer
 
-    func startTimer(minutes: Double) {
+    // Pomodoro: phases 0…7, even = 25 min focus, odd = break (5 min, 15 after the fourth focus). Nil for a plain timer.
+    @Published var pomodoro: Int?
+    var onBreak: Bool { (pomodoro ?? 0) % 2 == 1 }
+
+    func startPomodoro(_ phase: Int = 0) {
+        startTimer(minutes: pomodoroMinutes(phase), phase: phase)
+    }
+
+    func startTimer(minutes: Double, phase: Int? = nil) {
         let end = Date().addingTimeInterval(minutes * 60)
         timerEnd = end
+        pomodoro = phase
         timerDone?.cancel()
         let w = DispatchWorkItem { [weak self] in
-            self?.timerEnd = nil
+            guard let self else { return }
+            self.timerEnd = nil
             NSSound(named: "Glass")?.play()
-            self?.flash(HUD(symbol: "bell.fill", text: "Done"), for: 5)
+            guard let p = phase else { return self.flash(HUD(symbol: "bell.fill", text: "Done"), for: 5) }
+            // The next phase starts by itself: focus → break → focus…, a long break after the fourth focus.
+            let next = (p + 1) % 8
+            self.flash(next % 2 == 0 ? HUD(symbol: "brain.head.profile", text: "Focus") : HUD(symbol: "cup.and.saucer.fill", text: "Break"), for: 4)
+            self.startPomodoro(next)
         }
         timerDone = w
         DispatchQueue.main.asyncAfter(wallDeadline: .now() + minutes * 60, execute: w) // wall clock, so sleep doesn't stretch it
     }
 
-    func cancelTimer() { timerDone?.cancel(); timerEnd = nil }
+    func cancelTimer() { timerDone?.cancel(); timerEnd = nil; pomodoro = nil }
 
     // MARK: Tray
 
@@ -331,7 +348,7 @@ struct NotchView: View {
     @ViewBuilder var leftWing: some View {
         switch wing {
         case .hud: if let h = m.hud { Image(systemName: h.symbol).font(.system(size: 13, weight: .semibold)).contentTransition(.symbolEffect(.replace)) }
-        case .timer: Image(systemName: "timer").font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange)
+        case .timer: Image(systemName: m.pomodoro == nil ? "timer" : m.onBreak ? "cup.and.saucer.fill" : "brain.head.profile").font(.system(size: 13, weight: .semibold)).foregroundStyle(m.onBreak ? .green : .orange)
         case .song: ArtView(art: np.art).frame(width: height - 10, height: height - 10).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         case .none: EmptyView()
         }
@@ -345,7 +362,7 @@ struct NotchView: View {
         case .timer:
             if let end = m.timerEnd {
                 TimelineView(.periodic(from: .now, by: 1)) { tl in
-                    Text(clock(max(end.timeIntervalSince(tl.date), 0))).font(.system(size: 12, weight: .semibold)).monospacedDigit().foregroundStyle(.orange)
+                    Text(clock(max(end.timeIntervalSince(tl.date), 0))).font(.system(size: 12, weight: .semibold)).monospacedDigit().foregroundStyle(m.onBreak ? .green : .orange)
                 }
             }
         case .song: Bars(playing: np.playing, count: 4, color: np.tint, height: height * 0.42, width: 3)
@@ -437,11 +454,12 @@ struct NotchPanel: View {
                 }
             }
             VStack(alignment: .leading, spacing: 5) {
-                heading("Timer", "timer")
+                if let p = m.pomodoro { heading(p % 2 == 0 ? "Focus · \(p / 2 + 1) of 4" : "Break", m.onBreak ? "cup.and.saucer" : "brain.head.profile") }
+                else { heading("Timer", "timer") }
                 if let end = m.timerEnd {
                     HStack {
                         TimelineView(.periodic(from: .now, by: 1)) { tl in
-                            Text(clock(max(end.timeIntervalSince(tl.date), 0))).font(.system(size: 20, weight: .semibold)).monospacedDigit().foregroundStyle(.orange)
+                            Text(clock(max(end.timeIntervalSince(tl.date), 0))).font(.system(size: 20, weight: .semibold)).monospacedDigit().foregroundStyle(m.onBreak ? .green : .orange)
                         }
                         Spacer(minLength: 0)
                         Button { m.cancelTimer() } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 15)) }
@@ -449,12 +467,16 @@ struct NotchPanel: View {
                     }
                 } else {
                     HStack(spacing: 5) {
-                        ForEach([5, 15, 25], id: \.self) { n in
+                        ForEach([5, 15], id: \.self) { n in
                             Button { m.startTimer(minutes: Double(n)) } label: {
                                 Text("\(n)m").font(.system(size: 11, weight: .semibold)).frame(width: 38, height: 22)
                                     .background(.white.opacity(0.12), in: Capsule())
                             }.buttonStyle(.plain)
                         }
+                        Button { m.startPomodoro() } label: {
+                            Text("Focus").font(.system(size: 11, weight: .semibold)).frame(width: 50, height: 22)
+                                .background(.orange.opacity(0.3), in: Capsule())
+                        }.buttonStyle(.plain).help("Pomodoro: 25 minutes of focus, 5 of break, four rounds, then a 15-minute break")
                     }
                 }
             }
