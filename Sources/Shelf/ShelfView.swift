@@ -176,9 +176,9 @@ struct IconPill: View {
 func pillFill(_ selected: Bool, _ ink: Ink) -> Color { ink.light ? (selected ? ink.fg : ink.fg.opacity(0.1)) : ink.fg.opacity(selected ? 0.18 : 0.07) }
 func pillText(_ selected: Bool, _ ink: Ink) -> Color { ink.light ? (selected ? ink.bg : ink.fg.opacity(0.85)) : ink.fg.opacity(selected ? 1 : 0.6) }
 
-// A shelf tab: just its icon; the name slides out while the pointer is on it (and for the count, if any).
+// A shelf tab: just its icon; the name slides out while the pointer is on it.
 struct ModePill: View {
-    let title: String, symbol: String, count: Int?, selected: Bool, action: () -> Void
+    let title: String, symbol: String, selected: Bool, action: () -> Void
     @State private var hovering = false
     @Environment(\.ink) var ink
     var body: some View {
@@ -188,7 +188,6 @@ struct ModePill: View {
                 if hovering {
                     Text(title).font(.system(size: 13, weight: .medium)).fixedSize()
                         .transition(.opacity.combined(with: .move(edge: .leading)))
-                    if let count { Text("\(count)").font(.system(size: 13, weight: .medium)).opacity(0.45) }
                 }
             }
             .foregroundStyle(pillText(selected, ink))
@@ -579,7 +578,7 @@ struct PickerView: View {
         HStack(spacing: 6) {
             let _ = shelfOrder // redraw when the order changes in Settings
             ForEach(ShelfMode.ordered) { mode in
-                let pill = ModePill(title: mode.title, symbol: mode.symbol, count: mode == .shortcuts ? tools.favorites.count : nil, selected: m.mode == mode) { m.mode = mode }
+                let pill = ModePill(title: mode.title, symbol: mode.symbol, selected: m.mode == mode) { m.mode = mode }
                 switch mode {
                 case .clips: pill.help("\(Shortcut.switchMode.label) moves to the next shelf tab · \(Shortcut.previousTab.label) \(Shortcut.nextTab.label) change clipboard tabs")
                 case .shortcuts:
