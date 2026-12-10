@@ -886,27 +886,50 @@ final class Caffeine: ObservableObject {
     static let shared = Caffeine()
     @Published var active = false
     @Published var until: Date?
-    @Published var keepDisplay = true
+    // Keeping the display on also has to keep the screen saver (and the lock after it) away: a "don't sleep the
+    // display" assertion doesn't reset the idle clock that starts them, so we also say the user is active.
+    @Published var keepDisplay = UserDefaults.standard.object(forKey: "stayAwakeDisplay") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(keepDisplay, forKey: "stayAwakeDisplay")
+            if active && keepDisplay != oldValue { start(until: until) } // takes effect now, same end time
+        }
+    }
     private var assertion: IOPMAssertionID = 0
+    private var activity: IOPMAssertionID = 0
     private var timer: Timer?
+    private var nudge: Timer?
 
     func toggle() {
         if active { stop(); toast("Stay Awake off — sleep is back to normal", symbol: "moon.zzz") }
         else { start(minutes: nil); toast("Staying awake until you turn it off", symbol: "cup.and.saucer.fill") }
     }
 
-    func start(minutes: Int?) {
+    func start(minutes: Int?) { start(until: minutes.map { Date().addingTimeInterval(Double($0) * 60) }) }
+
+    func start(until end: Date?) {
         stop()
         let type = (keepDisplay ? kIOPMAssertionTypePreventUserIdleDisplaySleep : kIOPMAssertionTypePreventUserIdleSystemSleep) as CFString
-        guard IOPMAssertionCreateWithName(type, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Stash Stay Awake" as CFString, &assertion) == kIOReturnSuccess else { return }
+        guard IOPMAssertionCreateWithName(type, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Stash Stay Awake" as CFString, &assertion) == kIOReturnSuccess else {
+            return toast("Couldn't keep the Mac awake", symbol: "exclamationmark.triangle.fill")
+        }
         active = true
-        until = minutes.map { Date().addingTimeInterval(Double($0) * 60) }
-        if let m = minutes { timer = Timer.scheduledTimer(withTimeInterval: Double(m) * 60, repeats: false) { [weak self] _ in self?.stop() } }
+        until = end
+        if let end { timer = Timer.scheduledTimer(withTimeInterval: max(end.timeIntervalSinceNow, 1), repeats: false) { [weak self] _ in self?.stop() } }
+        if keepDisplay {
+            declareActivity()
+            nudge = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.declareActivity() }
+        }
+    }
+
+    // Resets the idle clock, so the screen doesn't dim, the screen saver doesn't start and the Mac doesn't lock.
+    private func declareActivity() {
+        IOPMAssertionDeclareUserActivity("Stash Stay Awake" as CFString, kIOPMUserActiveLocal, &activity)
     }
 
     func stop() {
         if active { IOPMAssertionRelease(assertion) }
-        timer?.invalidate()
+        if activity != 0 { IOPMAssertionRelease(activity); activity = 0 }
+        timer?.invalidate(); nudge?.invalidate()
         active = false; until = nil
     }
 }
@@ -939,6 +962,7 @@ struct StayAwakeTool: View {
                             }
                         }
                         Toggle("Keep the display on too", isOn: $c.keepDisplay)
+                            .help("Also stops the screen dimming, the screen saver and the lock that follows it. Off: the display can sleep but the Mac keeps running.")
                     }
                 }
                 if c.active { PrimaryButton(title: "Turn Off", tint: .orange) { c.stop() } }
