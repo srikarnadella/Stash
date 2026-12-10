@@ -44,8 +44,6 @@ Shortcuts tiles are yours to arrange: right-click → **Customize Tile…** to m
 
 **The notch** comes alive: album art and levels beside it while music plays, a running timer, and a moment of volume or charging as they change. Hover it and the shelf drops down on its **Glance** tab: the song with progress and controls, your next meeting, quick timers, and a file tray you can drag files onto and AirDrop from, with search and the other tabs a click away. It doesn't take the keyboard and goes away when the pointer leaves, unless you click into it or pin it. Double-click the tray (or click **+**) to pick several files in Finder. The tray's ✨ button runs a batch job on everything in it: compress images, PDFs or videos, convert images to JPEG, strip photo metadata, convert to Markdown, merge into one PDF, or zip it all. Results land in Downloads and take their originals' places in the tray. Right-click a PDF, Word or PowerPoint file in the tray, or a copied one in Clipboard, for **Copy as Markdown**. The timer's **Focus** button runs Pomodoro rounds: 25 minutes of focus, a 5-minute break, four rounds, then a 15-minute break, each starting by itself; breaks show in green. Each part can be turned off in Settings.
 
-![The notch panel](docs/screenshots/notch-panel.png)
-
 ![The Glance tab](docs/screenshots/shelf-glance.png)
 
 **The main window** (menu-bar icon → Open Stash, or open the app from Spotlight/Finder) holds every tool. Drag any tool onto the shelf to add it to Shortcuts. Every tool is also searchable in Spotlight (⌘Space → "compress pdf").
