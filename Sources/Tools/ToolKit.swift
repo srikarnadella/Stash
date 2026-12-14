@@ -180,6 +180,17 @@ func bytesParts(_ n: Int64) -> (String, String) {
 
 func reveal(_ urls: [URL]) { NSWorkspace.shared.activateFileViewerSelecting(urls) }
 
+// The shelf, notch and toasts sit at status-bar level, above a modal panel: drop them under it while it's up.
+extension NSSavePanel {
+    func runAboveStash() -> NSApplication.ModalResponse {
+        let raised = NSApp.windows.filter { $0 !== self && $0.level > .modalPanel }
+        let levels = raised.map(\.level)
+        raised.forEach { $0.level = .normal }
+        defer { zip(raised, levels).forEach { $0.level = $1 } }
+        return runModal()
+    }
+}
+
 struct ToolError: LocalizedError {
     let message: String
     init(_ m: String) { message = m }
@@ -454,7 +465,7 @@ struct FileDrop: View {
         p.canChooseDirectories = types.contains(.folder) || types.contains(.directory)
         p.canChooseFiles = !(types == [.folder])
         NSApp.activate()
-        if p.runModal() == .OK { files = multiple ? files + p.urls.filter { !files.contains($0) } : Array(p.urls.prefix(1)) }
+        if p.runAboveStash() == .OK { files = multiple ? files + p.urls.filter { !files.contains($0) } : Array(p.urls.prefix(1)) }
     }
 }
 

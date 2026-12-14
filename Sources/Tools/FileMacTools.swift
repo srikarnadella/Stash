@@ -821,7 +821,7 @@ struct StorageTool: View {
                     if loading { ProgressView().controlSize(.small) }
                     SecondaryButton(title: "Choose…") {
                         let p = NSOpenPanel(); p.canChooseDirectories = true; p.canChooseFiles = false
-                        if p.runModal() == .OK, let u = p.url { folder = u; explore() }
+                        if p.runAboveStash() == .OK, let u = p.url { folder = u; explore() }
                     }
                 }.padding(6)
                 let top = max(children.first?.1 ?? 1, 1)

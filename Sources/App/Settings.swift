@@ -131,7 +131,7 @@ struct SettingsView: View {
                         let p = NSOpenPanel()
                         p.canChooseDirectories = true; p.canChooseFiles = false
                         p.directoryURL = URL(fileURLWithPath: shotFolder)
-                        if p.runModal() == .OK, let u = p.url { shotFolder = u.path }
+                        if p.runAboveStash() == .OK, let u = p.url { shotFolder = u.path }
                     }
                 }
             } header: { Text("Screenshots") } footer: {
@@ -152,7 +152,7 @@ struct SettingsView: View {
                     let p = NSOpenPanel()
                     p.allowedContentTypes = [.application]
                     p.directoryURL = URL(fileURLWithPath: "/Applications")
-                    if p.runModal() == .OK, let u = p.url, let b = Bundle(url: u)?.bundleIdentifier, !ignoredList.contains(b) {
+                    if p.runAboveStash() == .OK, let u = p.url, let b = Bundle(url: u)?.bundleIdentifier, !ignoredList.contains(b) {
                         ignored = (ignoredList + [b]).joined(separator: "\n")
                     }
                 }

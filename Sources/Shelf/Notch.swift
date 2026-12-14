@@ -97,7 +97,7 @@ final class NotchModel: ObservableObject {
             p.prompt = "Add to Tray"
             p.message = "Pick files to keep in reach. ⌘-click or Shift-click to choose several."
             NSApp.activate()
-            guard p.runModal() == .OK else { return }
+            guard p.runAboveStash() == .OK else { return }
             for u in p.urls where !self.tray.contains(u) { self.tray.append(u) }
             toast("\(p.urls.count) file\(p.urls.count == 1 ? "" : "s") in the tray", symbol: "tray.and.arrow.down.fill")
         }

@@ -157,7 +157,7 @@ func saveImageAs(_ c: Clip) {
     p.allowedContentTypes = [.png]
     p.nameFieldStringValue = (c.title ?? "Clip") + ".png"
     NSApp.activate()
-    if p.runModal() == .OK, let url = p.url { try? d.write(to: url) }
+    if p.runAboveStash() == .OK, let url = p.url { try? d.write(to: url) }
 }
 
 // MARK: - Global hotkeys (Carbon, no permission needed)
