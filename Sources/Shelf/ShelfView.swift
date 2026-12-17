@@ -44,7 +44,7 @@ final class PickerModel: ObservableObject {
     @Published var addingTool = false // the Add tool popover
     @Published var shakes = 0 // bumped to shake the search box (Return on math with no answer)
     // The calculator, Glance only: Shortcuts and Clipboard use plain 1–9 to pick, so math can't start with a digit there (Calc.swift).
-    var calcAnswer: String? { mode == .glance ? calcText(query) : nil }
+    var glanceAnswer: CalcAnswer? { mode == .glance ? calcAnswer(query) : nil }
     var calcBadParens: Bool { mode == .glance && calcLooksLikeMath(query) && parenBalance(query) != 0 }
     var draggingTool: String?
     var dragging: UUID?
@@ -465,8 +465,8 @@ struct PickerView: View {
     // Glance while typing: matching apps, Return opens the selected one.
     @ViewBuilder var glanceApps: some View {
         let apps = m.appItems
-        if let a = m.calcAnswer {
-            Text("= \(a)").font(.system(size: 44, weight: .semibold, design: .rounded)).foregroundStyle(ink.fg)
+        if let a = m.glanceAnswer {
+            Text(a.shown).font(.system(size: 44, weight: .semibold, design: .rounded)).foregroundStyle(ink.fg)
                 .textSelection(.enabled).lineLimit(1).minimumScaleFactor(0.4)
                 .frame(maxWidth: .infinity).frame(height: 112 + glanceExtra)
         } else if apps.isEmpty {
@@ -539,8 +539,8 @@ struct PickerView: View {
 
     // Right side of the search row: the most relevant thing right now.
     @ViewBuilder var status: some View {
-        if let a = m.calcAnswer {
-            chip("= \(a)  ↩ copy", symbol: "equal.circle.fill", color: .accentColor)
+        if let a = m.glanceAnswer {
+            chip(a.copied == nil ? a.shown : "\(a.shown)  ↩ copy", symbol: "equal.circle.fill", color: a.copied == nil ? .secondary : .accentColor)
         } else if m.calcBadParens {
             chip(parenBalance(m.query) > 0 ? "missing )" : "extra )", symbol: "exclamationmark.triangle.fill", color: .red)
         } else if m.mode == .glance {

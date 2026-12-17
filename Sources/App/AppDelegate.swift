@@ -314,10 +314,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 124, 125: m.selection = min(m.selection + 1, max(items.count + apps.count - 1, 0)); return true
         case 123, 126: m.selection = max(m.selection - 1, 0); return true
         case 36, 76:
-            if let a = m.calcAnswer {
+            if let a = m.glanceAnswer?.copied {
                 // Straight to the pasteboard (not copyText), so the answer also lands in clip history.
                 m.act { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(a, forType: .string) }
-            } else if m.mode == .glance && calcLooksLikeMath(m.query) && sel == nil && app == nil {
+            } else if m.mode == .glance && (m.glanceAnswer != nil || calcLooksLikeMath(m.query) && sel == nil && app == nil) {
                 withAnimation(.linear(duration: 0.3)) { m.shakes += 1 }
             } else if let sel { m.act { launch(sel) } } else if let app { m.act { openApp(app) } }
             return true

@@ -196,12 +196,26 @@ func runSelfTest() {
         ("2+2", "4"), ("1200*0.15+40", "220"), ("(2+3)*(4-1)", "15"), ("((1+2)*(3+4))", "21"), ("7/2", "3.5"),
         ("2^3^2", "512"), ("-2^2", "-4"), ("80*15%", "12"), ("50%", "0.5"), ("1,200+1", "1201"), ("6×7", "42"), ("9÷3", "3"),
         ("0.1+0.2", "0.3"), ("sqrt(16)+1", "5"), ("2*pi", "6.283185307"), ("ln(e)", "1"), ("log(1000)", "3"), ("abs(-3)", "3"),
-        ("10^30", "1e+30"), ("1/3", "0.3333333333"), (" 2 + 3 ", "5"), ("2π", nil),
+        ("10^30", "1e+30"), ("1/3", "0.3333333333"), (" 2 + 3 ", "5"), ("2π", "6.283185307"), ("3(1+1)", "6"), ("2 3", nil),
         ("2048", nil), ("e", nil), ("pi", nil), ("-3", nil), ("2+", nil), ("(3", nil), ("2*(1+2))", nil), ("1/0", nil), ("sqrt(", nil),
         ("%5", nil), ("", nil), ("hello", nil), ("1..2+1", nil), (String(repeating: "(", count: 200) + "1" + String(repeating: ")", count: 200), nil),
     ]
     for (s, want) in calcCases { precondition(calcText(s) == want, "calc \(s) → \(calcText(s) ?? "nil"), want \(want ?? "nil")") }
     precondition(calcLooksLikeMath("(3+4") && calcLooksLikeMath("2*(1+2))") && calcLooksLikeMath("sqrt(2") && !calcLooksLikeMath("1password") && !calcLooksLikeMath("(notes"))
+    // solving for one unknown: what Glance shows, and what Return copies
+    let solveCases: [(String, String?, String?)] = [
+        ("0.2x + 5 = 45", "x = 200", "200"), ("3(x-2) = x + 10", "x = 8", "8"), ("a = 3", "a = 3", "3"), ("2n/4 = 7", "n = 14", "14"),
+        ("x^2 = 9", "x = -3 or 3", "-3, 3"), ("sqrt(x) + x = 6", "x = 4", "4"), ("x^3 = 27", "x = 3", "3"), ("x^2 = 0", "x = 0", "0"),
+        ("x(x+1) = 6", "x = -3 or 2", "-3, 2"), ("2^x = 1024", "x = 10", "10"),
+        ("x = x + 1", "no solution", nil), ("x^2 = -1", "no solution", nil), ("1/x = 0", "no solution", nil), ("2x = x + x", "x can be anything", nil),
+        ("1200*0.15+40", "= 220", "220"),
+    ]
+    for (s, shown, copied) in solveCases {
+        let a = calcAnswer(s)
+        precondition(a?.shown == shown && a?.copied == copied, "solve \(s) → \(a?.shown ?? "nil") / \(a?.copied ?? "nil")")
+    }
+    for s in ["2x + 3y = 5", "2x + 1", "1 + 1 = 2", "e = 2", "x = ", "x = 1 = 2", "foo = 3", "2048"] { precondition(calcAnswer(s) == nil, "solve \(s) should be nil") }
+    precondition(calcLooksLikeMath("(2x+1 = 3") && !calcLooksLikeMath("x (notes"))
     precondition(parenBalance("(3+4") == 1 && parenBalance("(1)") == 0 && parenBalance("2*(1+2))") == -1 && parenBalance(")(") == -1)
     print("selftest ok")
     exit(0)
