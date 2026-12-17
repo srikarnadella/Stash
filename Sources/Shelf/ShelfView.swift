@@ -42,6 +42,10 @@ final class PickerModel: ObservableObject {
     @Published var mode: ShelfMode = .clips { didSet { if mode != oldValue { selection = 0; query = "" } } }
     @Published var dropTargeted = false
     @Published var addingTool = false // the Add tool popover
+    @Published var shakes = 0 // bumped to shake the search box (Return on math with no answer)
+    // The calculator, Glance only: Shortcuts and Clipboard use plain 1–9 to pick, so math can't start with a digit there (Calc.swift).
+    var calcAnswer: String? { mode == .glance ? calcText(query) : nil }
+    var calcBadParens: Bool { mode == .glance && calcLooksLikeMath(query) && parenBalance(query) != 0 }
     var draggingTool: String?
     var dragging: UUID?
     var forceHover: Int?                 // mock screenshots only
@@ -461,7 +465,11 @@ struct PickerView: View {
     // Glance while typing: matching apps, Return opens the selected one.
     @ViewBuilder var glanceApps: some View {
         let apps = m.appItems
-        if apps.isEmpty {
+        if let a = m.calcAnswer {
+            Text("= \(a)").font(.system(size: 44, weight: .semibold, design: .rounded)).foregroundStyle(ink.fg)
+                .textSelection(.enabled).lineLimit(1).minimumScaleFactor(0.4)
+                .frame(maxWidth: .infinity).frame(height: 112 + glanceExtra)
+        } else if apps.isEmpty {
             Text("No apps match “\(m.query)”").font(.system(size: 13)).foregroundStyle(ink.fg.opacity(0.4))
                 .frame(maxWidth: .infinity).frame(height: 112 + glanceExtra)
         } else {
@@ -510,6 +518,8 @@ struct PickerView: View {
                     .textFieldStyle(.plain).font(.system(size: 14)).foregroundStyle(ink.fg).focused($focused)
                 if store.paused { Text("Paused").font(.caption).foregroundStyle(.orange) }
             }
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.red, lineWidth: 1.5).padding(-4).opacity(m.calcBadParens ? 1 : 0))
+            .modifier(Shake(n: CGFloat(m.shakes)))
             .frame(maxWidth: notched ? .infinity : nil)
             if notched { Color.clear.frame(width: m.notchGap + 16) }
             HStack(spacing: 8) {
@@ -529,7 +539,11 @@ struct PickerView: View {
 
     // Right side of the search row: the most relevant thing right now.
     @ViewBuilder var status: some View {
-        if m.mode == .glance {
+        if let a = m.calcAnswer {
+            chip("= \(a)  ↩ copy", symbol: "equal.circle.fill", color: .accentColor)
+        } else if m.calcBadParens {
+            chip(parenBalance(m.query) > 0 ? "missing )" : "extra )", symbol: "exclamationmark.triangle.fill", color: .red)
+        } else if m.mode == .glance {
             if m.appItems.indices.contains(m.selection) {
                 chip("↩ open \(appDisplayName(m.appItems[m.selection]))", symbol: "app", color: .accentColor)
             }
@@ -793,4 +807,11 @@ struct PickerView: View {
 
 final class Panel: NSPanel {
     override var canBecomeKey: Bool { true }
+}
+
+// One quick left-right wobble each time n goes up (animate the change to see it).
+struct Shake: GeometryEffect {
+    var n: CGFloat
+    var animatableData: CGFloat { get { n } set { n = newValue } }
+    func effectValue(size: CGSize) -> ProjectionTransform { ProjectionTransform(CGAffineTransform(translationX: sin(n * .pi * 4) * 6, y: 0)) }
 }

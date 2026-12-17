@@ -313,7 +313,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         switch e.keyCode {
         case 124, 125: m.selection = min(m.selection + 1, max(items.count + apps.count - 1, 0)); return true
         case 123, 126: m.selection = max(m.selection - 1, 0); return true
-        case 36, 76: if let sel { m.act { launch(sel) } } else if let app { m.act { openApp(app) } }; return true
+        case 36, 76:
+            if let a = m.calcAnswer {
+                // Straight to the pasteboard (not copyText), so the answer also lands in clip history.
+                m.act { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(a, forType: .string) }
+            } else if m.mode == .glance && calcLooksLikeMath(m.query) && sel == nil && app == nil {
+                withAnimation(.linear(duration: 0.3)) { m.shakes += 1 }
+            } else if let sel { m.act { launch(sel) } } else if let app { m.act { openApp(app) } }
+            return true
         case 53: if !m.query.isEmpty { m.query = "" } else { close() }; return true
         case 51 where cmd && m.query.isEmpty: if let sel { ToolStore.shared.removeShortcut(sel.id) }; return true
         default: break
