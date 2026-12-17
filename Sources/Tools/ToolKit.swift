@@ -138,9 +138,9 @@ final class MainModel: ObservableObject {
 
 // MARK: - Helpers
 
-// Results go to Downloads (STASH_OUT overrides it for the tool check).
+// Results go to Downloads (STASH_OUT overrides it for the tool check; a Finder Quick Action saves next to the file).
 var outputDir: URL {
-    ProcessInfo.processInfo.environment["STASH_OUT"].map { URL(fileURLWithPath: $0) }
+    quickActionDir ?? ProcessInfo.processInfo.environment["STASH_OUT"].map { URL(fileURLWithPath: $0) }
         ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
 }
 

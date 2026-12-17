@@ -603,12 +603,14 @@ struct CompressImagesTool: View {
             OptionRow(label: "Longest side") { Segmented(options: [(0, "Original"), (2560, "2560"), (1920, "1920"), (1280, "1280")], selection: $maxSide) }
             OptionRow(label: "Save as") { Segmented(options: [("same", "Same"), ("jpeg", "JPEG"), ("heic", "HEIC")], selection: $format) }
             Text("PNGs only get smaller by resizing or saving as JPEG/HEIC.").font(.system(size: 11)).foregroundStyle(.secondary)
-        }, each: { url in
-            let src = imageType(url)
-            let type: UTType = format == "jpeg" ? .jpeg : format == "heic" ? .heic : ([.jpeg, .heic, .png].contains(src) ? src : .jpeg)
-            return try await offMain { try reencode(url, as: type, quality: quality, maxPixel: maxSide == 0 ? nil : maxSide, name: "\(baseName(url)) (compressed)") }
-        })
+        }, each: { url in try await offMain { [quality, maxSide, format] in try compressImage(url, quality: quality, maxSide: maxSide, format: format) } })
     }
+}
+
+func compressImage(_ url: URL, quality: Double = 0.72, maxSide: Int = 0, format: String = "same") throws -> URL {
+    let src = imageType(url)
+    let type: UTType = format == "jpeg" ? .jpeg : format == "heic" ? .heic : ([.jpeg, .heic, .png].contains(src) ? src : .jpeg)
+    return try reencode(url, as: type, quality: quality, maxPixel: maxSide == 0 ? nil : maxSide, name: "\(baseName(url)) (compressed)")
 }
 
 // 0 = left, 1 = right, 2 = 180°, 3 = flip horizontal, 4 = flip vertical

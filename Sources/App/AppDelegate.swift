@@ -35,9 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var mockBackdrop: NSWindow?
     var shortcutsItem: NSMenuItem!
     var bag: Set<AnyCancellable> = []
+    let quickActions = QuickActions()
 
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.mainMenu = makeMainMenu()
+        NSApp.servicesProvider = quickActions // Finder Quick Actions (NSServices in build.sh)
         if isMock { return runMock() }
         setupPanel()
         Notch.shared.start()

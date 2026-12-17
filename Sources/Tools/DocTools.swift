@@ -119,14 +119,16 @@ struct WordToPDFTool: View {
     var body: some View {
         FileTool(types: wordTypes, action: "Convert to PDF", prompt: "Drop Word documents", options: {
             Text("Works with .docx, .doc, .rtf, .odt and HTML. Pages come out Letter size.").font(.system(size: 12)).foregroundStyle(.secondary)
-        }, each: { url in
-            try await MainActor.run {
-                let text = try NSAttributedString(url: url, options: [:], documentAttributes: nil)
-                let out = uniqueURL(baseName(url), "pdf")
-                try renderPDF(text, to: out)
-                return out
-            }
-        })
+        }, each: { try await wordToPDF($0) })
+    }
+}
+
+func wordToPDF(_ url: URL) async throws -> URL {
+    try await MainActor.run {
+        let text = try NSAttributedString(url: url, options: [:], documentAttributes: nil)
+        let out = uniqueURL(baseName(url), "pdf")
+        try renderPDF(text, to: out)
+        return out
     }
 }
 
@@ -334,22 +336,22 @@ struct PDFToImagesTool: View {
         FileTool(types: [.pdf], action: "Export Pages", prompt: "Drop PDFs", options: {
             OptionRow(label: "Format") { Segmented(options: [(false, "PNG"), (true, "JPEG")], selection: $jpeg) }
             OptionRow(label: "Resolution") { Segmented(options: [(72.0, "72 dpi"), (150.0, "150 dpi"), (300.0, "300 dpi")], selection: $dpi) }
-        }, each: { url in
-            try await offMain {
-                let doc = try loadPDF(url)
-                let dir = try newFolder("\(baseName(url)) pages")
-                for i in 0..<doc.pageCount {
-                    guard let page = doc.page(at: i) else { continue }
-                    let b = page.bounds(for: .mediaBox), s = dpi / 72
-                    let img = page.thumbnail(of: NSSize(width: b.width * s, height: b.height * s), for: .mediaBox)
-                    guard let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-                          let data = rep.representation(using: jpeg ? .jpeg : .png, properties: jpeg ? [.compressionFactor: 0.85] : [:]) else { continue }
-                    try data.write(to: dir.appendingPathComponent(String(format: "Page %03d.%@", i + 1, jpeg ? "jpg" : "png")))
-                }
-                return dir
-            }
-        })
+        }, each: { url in try await offMain { [jpeg, dpi] in try pdfToImages(url, jpeg: jpeg, dpi: dpi) } })
     }
+}
+
+func pdfToImages(_ url: URL, jpeg: Bool = false, dpi: Double = 150) throws -> URL {
+    let doc = try loadPDF(url)
+    let dir = try newFolder("\(baseName(url)) pages")
+    for i in 0..<doc.pageCount {
+        guard let page = doc.page(at: i) else { continue }
+        let b = page.bounds(for: .mediaBox), s = dpi / 72
+        let img = page.thumbnail(of: NSSize(width: b.width * s, height: b.height * s), for: .mediaBox)
+        guard let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let data = rep.representation(using: jpeg ? .jpeg : .png, properties: jpeg ? [.compressionFactor: 0.85] : [:]) else { continue }
+        try data.write(to: dir.appendingPathComponent(String(format: "Page %03d.%@", i + 1, jpeg ? "jpg" : "png")))
+    }
+    return dir
 }
 
 // MARK: - Markdown → PDF
@@ -417,20 +419,21 @@ struct MarkdownToPDFTool: View {
         FileTool(types: [.plainText], action: "Make PDF", prompt: "Drop Markdown files (.md)", options: {
             Text("Headings, lists, quotes, code blocks, links and images. Relative image paths are resolved next to the file.")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
-        }, each: { url in
-            let md = try String(contentsOf: url, encoding: .utf8)
-            let html = markdownToHTML(md)
-            return try await MainActor.run {
-                let opts: [NSAttributedString.DocumentReadingOptionKey: Any] = [
-                    .documentType: NSAttributedString.DocumentType.html, .characterEncoding: String.Encoding.utf8.rawValue,
-                    NSAttributedString.DocumentReadingOptionKey(rawValue: "BaseURL"): url.deletingLastPathComponent(),
-                ]
-                let text = try NSAttributedString(data: Data(html.utf8), options: opts, documentAttributes: nil)
-                let out = uniqueURL(baseName(url), "pdf")
-                try renderPDF(text, to: out)
-                return out
-            }
-        })
+        }, each: { try await markdownFileToPDF($0) })
+    }
+}
+
+func markdownFileToPDF(_ url: URL) async throws -> URL {
+    let html = markdownToHTML(try String(contentsOf: url, encoding: .utf8))
+    return try await MainActor.run {
+        let opts: [NSAttributedString.DocumentReadingOptionKey: Any] = [
+            .documentType: NSAttributedString.DocumentType.html, .characterEncoding: String.Encoding.utf8.rawValue,
+            NSAttributedString.DocumentReadingOptionKey(rawValue: "BaseURL"): url.deletingLastPathComponent(),
+        ]
+        let text = try NSAttributedString(data: Data(html.utf8), options: opts, documentAttributes: nil)
+        let out = uniqueURL(baseName(url), "pdf")
+        try renderPDF(text, to: out)
+        return out
     }
 }
 
@@ -450,20 +453,22 @@ struct PPTXToPDFTool: View {
             } else {
                 Label("Needs Keynote (free on the Mac App Store).", systemImage: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(.orange)
             }
-        }, each: { url in
-            let out = uniqueURL(baseName(url), "pdf")
-            let script = """
-            tell application "Keynote"
-                set d to open (POSIX file "\(applescriptPath(url.path))")
-                export d to (POSIX file "\(applescriptPath(out.path))") as PDF
-                close d saving no
-            end tell
-            """
-            let r = await appleScript(script)
-            guard FileManager.default.fileExists(atPath: out.path) else { throw ToolError("Keynote couldn't convert \(url.lastPathComponent). \(r.out)") }
-            return out
-        })
+        }, each: { try await slidesToPDF($0) })
     }
+}
+
+func slidesToPDF(_ url: URL) async throws -> URL {
+    let out = uniqueURL(baseName(url), "pdf")
+    let script = """
+    tell application "Keynote"
+        set d to open (POSIX file "\(applescriptPath(url.path))")
+        export d to (POSIX file "\(applescriptPath(out.path))") as PDF
+        close d saving no
+    end tell
+    """
+    let r = await appleScript(script)
+    guard FileManager.default.fileExists(atPath: out.path) else { throw ToolError("Keynote couldn't convert \(url.lastPathComponent). \(r.out)") }
+    return out
 }
 
 // MARK: - Sign

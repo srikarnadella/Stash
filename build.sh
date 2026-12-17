@@ -36,6 +36,31 @@ fi
 cp $OUT/AppIcon.icns "$APP/Contents/Resources/"
 # The bundle ID and signing certificate keep the app's original name (Clipshelf): macOS ties the Accessibility
 # permission, settings and login item to them, so changing them would mean granting everything again.
+# Finder Quick Actions (Sources/App/QuickActions.swift): menu title, the action's key, then the file types it shows up for.
+svc() {
+  printf '    <dict><key>NSMenuItem</key><dict><key>default</key><string>%s</string></dict><key>NSMessage</key><string>quickAction</string>' "$1"
+  printf '<key>NSPortName</key><string>Stash</string><key>NSUserData</key><string>%s</string><key>NSRequiredContext</key><dict/><key>NSSendFileTypes</key><array>' "$2"
+  shift 2
+  for t in "$@"; do printf '<string>%s</string>' "$t"; done
+  printf '</array></dict>\n'
+}
+WORD="org.openxmlformats.wordprocessingml.document com.microsoft.word.doc public.rtf com.apple.rtfd org.oasis-open.opendocument.text public.html"
+SLIDES="org.openxmlformats.presentationml.presentation com.microsoft.powerpoint.ppt com.apple.iwork.keynote.sffkey com.apple.iwork.keynote.key"
+SERVICES=$(
+  svc "Convert to PDF" pdf $WORD $SLIDES net.daringfireball.markdown
+  svc "Convert to Word" word com.adobe.pdf
+  svc "Convert to Markdown" markdown com.adobe.pdf org.openxmlformats.wordprocessingml.document com.microsoft.word.doc org.openxmlformats.presentationml.presentation
+  svc "Compress PDF" compress-pdf com.adobe.pdf
+  svc "Merge into PDF" merge com.adobe.pdf public.image
+  svc "PDF to Images" pdf-images com.adobe.pdf
+  svc "Convert to PNG" png public.image
+  svc "Convert to JPEG" jpeg public.image
+  svc "Compress Image" compress-image public.image
+  svc "Remove Metadata" metadata public.image
+  svc "Compress Video" compress-video public.movie
+  svc "Extract Audio" audio public.movie
+  svc "Make GIF" gif public.movie
+)
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -56,6 +81,9 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>NSLocationWhenInUseUsageDescription</key><string>macOS only tells apps your Wi-Fi network's name with Location access. Stash uses it for Wi-Fi QR Code and never stores your location.</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Stash shows your next meeting in the notch. Events never leave your Mac.</string>
   <key>NSAppleEventsUsageDescription</key><string>Stash asks Keynote to export slides to PDF, Finder to move admin-installed apps to the Trash when you uninstall them, and Music or Spotify to show what's playing.</string>
+  <key>NSServices</key><array>
+$SERVICES
+  </array>
 </dict></plist>
 EOF
 
