@@ -41,3 +41,18 @@ User feedback: "I want to hit a hotkey, type a quick equation and get an answer 
 - `Calc.swift` also: `func calcLooksLikeMath(_ s: String) -> Bool` and `func parenBalance(_ s: String) -> Int`.
 - `ShelfView.swift`: red outline on the search field + shake (a `shakes` counter on the model drives the offset).
 - `SelfTest.swift`: a table of expression → expected answer, including the bad-input cases.
+
+## Update: Glance only
+Shortcuts and Clipboard use plain 1–9 to pick an item when the search box is empty, so math couldn't start with a
+digit there. The calculator runs in Glance only.
+
+## Update: solve for one variable (2026-12-17)
+- `0.2x + 5 = 45` → `x = 200`; `x^2 = 9` → `x = -3 or 3`; `sqrt(x) + x = 6` → `x = 4`.
+- The unknown is any single letter except `e` (constant). Exactly one `=`, exactly one distinct unknown, else not math.
+- Implicit multiplication before `(`, a letter or `π`: `2x`, `3(x+1)`, `2π`, `x(x+1)`. (Not between two numbers.)
+- Return copies the number(s) only (`200`, `-3, 3`). No solution → shows `no solution`; true for every x → `x can be anything`;
+  Return on those shakes. While an answer/message shows, Return never opens an app.
+- Approaches: (1) straight-line only, exact; (2) **picked**: exact for straight-line, otherwise scan x over ±1e-6…1e6
+  (log-spaced) for sign changes and narrow each by bisection, rejecting poles (|f| not small at the end); show up to
+  4 roots closest to 0, ascending; (3) symbolic algebra: too big. Known ceiling of (2): misses roots that touch zero
+  without crossing (except at exactly 0) and roots beyond ±1e6.
