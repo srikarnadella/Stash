@@ -190,6 +190,19 @@ func runSelfTest() {
     precondition(applies["Merge 1 Files into One PDF"] == ["a.png", "b.jpg", "c.pdf"] && applies["Compress 1 Video"] == ["d.mov"] && applies["Zip It"]?.count == 6)
     precondition(applies["Convert 1 File to Markdown"] == ["c.pdf", "e.docx"])
     precondition((0..<8).map(pomodoroMinutes) == [25, 5, 25, 5, 25, 5, 25, 15])
+
+    // calculator
+    let calcCases: [(String, String?)] = [
+        ("2+2", "4"), ("1200*0.15+40", "220"), ("(2+3)*(4-1)", "15"), ("((1+2)*(3+4))", "21"), ("7/2", "3.5"),
+        ("2^3^2", "512"), ("-2^2", "-4"), ("80*15%", "12"), ("50%", "0.5"), ("1,200+1", "1201"), ("6×7", "42"), ("9÷3", "3"),
+        ("0.1+0.2", "0.3"), ("sqrt(16)+1", "5"), ("2*pi", "6.283185307"), ("ln(e)", "1"), ("log(1000)", "3"), ("abs(-3)", "3"),
+        ("10^30", "1e+30"), ("1/3", "0.3333333333"), (" 2 + 3 ", "5"), ("2π", nil),
+        ("2048", nil), ("e", nil), ("pi", nil), ("-3", nil), ("2+", nil), ("(3", nil), ("2*(1+2))", nil), ("1/0", nil), ("sqrt(", nil),
+        ("%5", nil), ("", nil), ("hello", nil), ("1..2+1", nil), (String(repeating: "(", count: 200) + "1" + String(repeating: ")", count: 200), nil),
+    ]
+    for (s, want) in calcCases { precondition(calcText(s) == want, "calc \(s) → \(calcText(s) ?? "nil"), want \(want ?? "nil")") }
+    precondition(calcLooksLikeMath("(3+4") && calcLooksLikeMath("2*(1+2))") && calcLooksLikeMath("sqrt(2") && !calcLooksLikeMath("1password") && !calcLooksLikeMath("(notes"))
+    precondition(parenBalance("(3+4") == 1 && parenBalance("(1)") == 0 && parenBalance("2*(1+2))") == -1 && parenBalance(")(") == -1)
     print("selftest ok")
     exit(0)
 }
