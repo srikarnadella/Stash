@@ -62,6 +62,18 @@ Shortcuts tiles are yours to arrange: right-click → **Customize Tile…** to m
 | Mac | Network/Disk Speed Test, Display Control, Clipboard History, Battery Health, Clean Keyboard, Fix "App Is Damaged", Storage Explorer, Stay Awake, Wi-Fi QR Code, Uninstall App, Eject Disks, Window Snap (⌃⌥ arrows and letters) |
 | Developer | JSON Formatter, Clean Links, Password Generator, Time Converter, CSV ↔ JSON, Hash Generator |
 
+**Finder Quick Actions**: right-click a file in Finder and choose **Quick Actions** (or **Services**) to run a tool on it without opening Stash. Each action shows only for the files it works on, and saves its result next to the original:
+
+| Right-click on | Actions |
+|---|---|
+| Word, RTF, ODT, HTML, Markdown, PowerPoint, Keynote | Convert to PDF |
+| PDF | Convert to Word, Convert to Markdown, Compress PDF, PDF to Images, Merge into PDF |
+| Word, PowerPoint | Convert to Markdown |
+| Images | Convert to PNG, Convert to JPEG, Compress Image, Remove Metadata, Merge into PDF |
+| Videos | Compress Video, Extract Audio, Make GIF |
+
+If an action is missing, turn it on in System Settings → Keyboard → Keyboard Shortcuts → Services → Files and Folders.
+
 ![Screen + Camera tool](docs/screenshots/tool-screen-camera.png)
 
 ## Build and install
@@ -98,7 +110,7 @@ All checks work in temp folders and never touch your real history or settings.
 ```
 Sources/
   main.swift          entry point
-  App/                app delegate, menus, settings, onboarding, Spotlight
+  App/                app delegate, menus, settings, onboarding, Spotlight, Finder Quick Actions
   Clipboard/          clip model, SQLite store, clipboard watcher, pasting, hotkeys
   Shelf/              the shelf UI, Shortcuts mode, the music player and the live notch
   Tools/              tool kit (shared UI), main window, and the tools by category
@@ -112,6 +124,6 @@ build/                build output (not checked in)
 
 - Clips: `~/Library/Application Support/Stash/` (`clips.sqlite` plus an `images/` folder)
 - Settings: the `local.clipshelf` defaults domain
-- Tool results: `~/Downloads`
+- Tool results: `~/Downloads` (Finder Quick Actions: next to the original file)
 
 The app was called **Clipshelf** before; the bundle ID (`local.clipshelf`) and the signing certificate keep that name on purpose, because macOS ties permissions, settings and the login item to them. An old `Application Support/Clipshelf` folder is moved to `Stash` automatically on first launch.
