@@ -10,6 +10,11 @@ User feedback: "I want to hit a hotkey, type a quick equation and get an answer 
   in place of "No apps match …".
 - Return copies the answer (plain number, lands in clip history) and closes the shelf.
 - Not math → today's app/tool search, unchanged. A bare number (`2048`) is never math.
+- Unbalanced parentheses (`(3+4`, `2*(1+2))`): while the text is math-shaped (only digits, operators, parens,
+  known function/constant names), the search box gets a red outline and the chip says `missing )` or `extra )`.
+  Text that isn't math-shaped (`(notes`) never turns red.
+- Return with no valid answer on math-shaped text (unbalanced parens or half-typed like `2+`): the search box
+  shakes left-right once (~0.3 s) and nothing is copied; the shelf stays open.
 
 ## The parser (our own, ~60 lines, no dependencies)
 - Numbers: `12`, `3.5`, `.5`, `1,200` (thousands commas dropped).
@@ -33,4 +38,6 @@ User feedback: "I want to hit a hotkey, type a quick equation and get an answer 
 - New `Sources/Shelf/Calc.swift`: `func calc(_ s: String) -> Double?` and `func calcText(_ s: String) -> String?`.
 - `ShelfView.swift`: status chip + Glance big answer.
 - `AppDelegate.handleShortcutKey`: Return copies when there's an answer.
+- `Calc.swift` also: `func calcLooksLikeMath(_ s: String) -> Bool` and `func parenBalance(_ s: String) -> Int`.
+- `ShelfView.swift`: red outline on the search field + shake (a `shakes` counter on the model drives the offset).
 - `SelfTest.swift`: a table of expression → expected answer, including the bad-input cases.
