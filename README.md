@@ -25,7 +25,7 @@ Stash checks for updates once a day and asks before installing (menu-bar icon �
 |---|---|
 | ⌃⌘V | **Clipboard** — everything you've copied: text, links, images (searchable by the text inside them), files, colors |
 | ⌃⌘B | **Shortcuts** — your chosen tools as tiles; 1–9 runs one. Type to search every tool *and* your apps: matching apps come first, so `vscode` ↩ opens VS Code |
-| ⌃⌘G | **Glance** — the notch panel in the shelf: song, next meeting, timers, file tray; type to open an app |
+| ⌃⌘G | **Glance** — the notch panel in the shelf: song, next meeting, timers, file tray; type to open an app, or type math |
 | Tab | cycles Clipboard → Shortcuts → **Glance** (the notch panel: song, next meeting, timers, file tray, app search); reorder the tabs in **Settings → Shelf tabs** |
 | ⌘← ⌘→ | changes Clipboard tab (Favorites, History, kinds, collections) |
 | ⌃⌘1…⌃⌘0 | pastes a recent clip without opening anything |
@@ -43,6 +43,8 @@ Shortcuts tiles are yours to arrange: right-click → **Customize Tile…** to m
 ![Shortcuts with the music player](docs/screenshots/shelf-player.png)
 
 **The notch** comes alive: album art and levels beside it while music plays, a running timer, and a moment of volume or charging as they change. Hover it and the shelf drops down on its **Glance** tab: the song with progress and controls, your next meeting, quick timers, and a file tray you can drag files onto and AirDrop from, with search and the other tabs a click away. It doesn't take the keyboard and goes away when the pointer leaves, unless you click into it or pin it. Double-click the tray (or click **+**) to pick several files in Finder. The tray's ✨ button runs a batch job on everything in it: compress images, PDFs or videos, convert images to JPEG, strip photo metadata, convert to Markdown, merge into one PDF, or zip it all. Results land in Downloads and take their originals' places in the tray. Right-click a PDF, Word or PowerPoint file in the tray, or a copied one in Clipboard, for **Copy as Markdown**. The timer's **Focus** button runs Pomodoro rounds: 25 minutes of focus, a 5-minute break, four rounds, then a 15-minute break, each starting by itself; breaks show in green. Each part can be turned off in Settings.
+
+**A calculator in Glance**: press ⌃⌘G and type math, like `1200*0.15+40`, `80*15%` or `sqrt(144)*2^3`. The answer shows as you type, and Return copies it. Type an equation in one unknown, like `0.2x + 5 = 45` or `x^2 = 9`, and it solves for x. Unmatched parentheses outline the search box in red.
 
 ![The Glance tab](docs/screenshots/shelf-glance.png)
 
