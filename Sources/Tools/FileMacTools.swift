@@ -45,6 +45,8 @@ let macTools: [Tool] = [
          keywords: "wifi password qr share network", view: { AnyView(WiFiQRTool()) }),
     Tool(id: "uninstall", name: "Uninstall App", category: .mac, symbol: "trash.square", summary: "Remove an app and its leftovers",
          keywords: "uninstall remove delete app leftovers", view: { AnyView(UninstallTool()) }),
+    Tool(id: "empty-trash", name: "Empty Trash", category: .mac, symbol: "trash.fill", summary: "Empty the Finder Trash, after asking",
+         keywords: "empty trash bin delete clear finder", quick: { emptyTrash() }, view: { AnyView(EmptyTrashTool()) }),
     Tool(id: "eject", name: "Eject Disks", category: .mac, symbol: "eject.fill", summary: "Safely eject every external drive",
          keywords: "eject usb drive unmount", quick: { ejectAll() }, view: { AnyView(EjectTool()) }),
 ]
@@ -1207,6 +1209,42 @@ struct EjectTool: View {
                 SecondaryButton(title: "Refresh", symbol: "arrow.clockwise") { vols = externalVolumes() }
             }
             .frame(width: 270)
+        }
+    }
+}
+
+// MARK: - Empty Trash
+
+// Finder empties it, the same as Finder ▸ Empty Trash: every disk's Trash, with Finder's sound.
+let emptyTrashScript = "tell application \"Finder\" to empty trash"
+
+// Permanent, so it asks first, like Finder does.
+func emptyTrash() {
+    let items = (try? FileManager.default.contentsOfDirectory(atPath: NSHomeDirectory() + "/.Trash"))?.filter { $0 != ".DS_Store" }.count
+    if items == 0 { return toast("The Trash is already empty", symbol: "trash") }
+    NSApp.activate(ignoringOtherApps: true)
+    let a = NSAlert()
+    a.messageText = "Empty the Trash?"
+    a.informativeText = (items.map { "\($0) item\($0 == 1 ? "" : "s") will be deleted permanently. " } ?? "Everything in the Trash will be deleted permanently. ") + "You can't undo this."
+    a.alertStyle = .warning
+    a.addButton(withTitle: "Empty Trash").hasDestructiveAction = true
+    a.addButton(withTitle: "Cancel")
+    guard a.runModal() == .alertFirstButtonReturn else { return }
+    Task {
+        let r = await appleScript(emptyTrashScript)
+        toast(r.code == 0 ? "Trash emptied" : r.out.contains("-1743") ? "Allow Stash to control Finder in Privacy & Security → Automation" : "Couldn't empty the Trash",
+              symbol: r.code == 0 ? "trash.fill" : "exclamationmark.triangle")
+    }
+}
+
+struct EmptyTrashTool: View {
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            CardBox {
+                Text("Empties the Finder Trash on every disk, just like Finder ▸ Empty Trash. Stash asks before deleting anything; emptied files can't be recovered.")
+                    .font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            PrimaryButton(title: "Empty Trash", symbol: "trash.fill") { emptyTrash() }.frame(width: 270)
         }
     }
 }

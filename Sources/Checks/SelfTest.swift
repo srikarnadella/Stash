@@ -114,7 +114,7 @@ func runSelfTest() {
     precondition(ShelfMode.ordered == [.glance, .clips, .shortcuts]) // unknown names dropped, missing tabs appended
     UserDefaults.standard.set(savedOrder, forKey: "shelfOrder")
     // tools
-    precondition(Set(allTools.map(\.id)).count == allTools.count && allTools.count == 53)
+    precondition(Set(allTools.map(\.id)).count == allTools.count && allTools.count == 54)
     // PDF → Markdown: sizes become heading levels, bullets become lists, wrapped lines and hyphens rejoin,
     // page numbers and a header repeated on every page are dropped
     let L = { (t: String, s: CGFloat) in PDFLine(text: t, size: s, bold: false) }
@@ -220,3 +220,5 @@ func runSelfTest() {
     print("selftest ok")
     exit(0)
 }
+    precondition(allTools.contains { $0.id == "empty-trash" && $0.quick != nil }, "Empty Trash runs from the Shortcuts bar")
+    precondition(emptyTrashScript == "tell application \"Finder\" to empty trash")

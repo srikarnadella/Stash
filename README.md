@@ -2,7 +2,7 @@
 
 # Stash
 
-Clipboard history, a Shortcuts shelf, a live notch and a toolbox of 53 tools for macOS — all local. No accounts, no uploads; nothing leaves your Mac (the exceptions: the Network Speed Test uses Apple's built-in `networkQuality`, Download Video fetches the link you give it, Spotify album art comes from Spotify, and the daily update check asks GitHub for the latest release).
+Clipboard history, a Shortcuts shelf, a live notch and a toolbox of 54 tools for macOS — all local. No accounts, no uploads; nothing leaves your Mac (the exceptions: the Network Speed Test uses Apple's built-in `networkQuality`, Download Video fetches the link you give it, Spotify album art comes from Spotify, and the daily update check asks GitHub for the latest release).
 
 ![The shelf in Clipboard mode](docs/screenshots/shelf-clipboard.png)
 
@@ -59,7 +59,7 @@ Shortcuts tiles are yours to arrange: right-click → **Customize Tile…** to m
 | Images | Screenshot, Text from Screen, Scrolling Screenshot, Convert, Compress, Rotate & Flip, Remove Metadata, Color Picker |
 | Docs | PDF ↔ Word, Convert to Markdown (PDF, Word, PowerPoint), Merge, Organize, Extract/Delete Pages, Split, PDF to Images, Markdown to PDF, PowerPoint to PDF, Sign, Compress PDF |
 | Files | Find Duplicates, Zip & Unzip, Organize Downloads, File Tray |
-| Mac | Network/Disk Speed Test, Display Control, Clipboard History, Battery Health, Clean Keyboard, Fix "App Is Damaged", Storage Explorer, Stay Awake, Wi-Fi QR Code, Uninstall App, Eject Disks, Window Snap (⌃⌥ arrows and letters) |
+| Mac | Network/Disk Speed Test, Display Control, Clipboard History, Battery Health, Clean Keyboard, Fix "App Is Damaged", Storage Explorer, Stay Awake, Wi-Fi QR Code, Uninstall App, Eject Disks, Empty Trash, Window Snap (⌃⌥ arrows and letters) |
 | Developer | JSON Formatter, Clean Links, Password Generator, Time Converter, CSV ↔ JSON, Hash Generator |
 
 **Finder Quick Actions**: right-click a file in Finder and choose **Quick Actions** (or **Services**) to run a tool on it without opening Stash. Each action shows only for the files it works on, and saves its result next to the original:
