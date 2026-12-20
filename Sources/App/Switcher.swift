@@ -1,0 +1,676 @@
+// App Switcher: an optional replacement for ⌘Tab (Settings → General). Off by default because it takes over a system shortcut.
+// ⌘Tab / ⌘⇧Tab step through your windows, apps in most-recent order with Finder first, so an app with two windows is two stops;
+// ←/→ also move; ⌘Q quits and ⌘H hides the selected app; ⌘Esc cancels; letting go of ⌘ switches. Needs Accessibility.
+// Previews (Settings → Switcher previews): a picture of the selected window, other desktops included. They need Screen Recording;
+// without it the switcher still works, just without previews.
+// ponytail: no tiles grouped by desktop or desktop thumbnails (macOS has no public API to list desktops); at most 4 windows per app.
+import AppKit
+import SwiftUI
+import Carbon.HIToolbox
+import ScreenCaptureKit
+
+enum SwitcherPreview: String { case off, thumbnail, full }
+
+// One place ⌘Tab can land: a window, or an app that has none.
+struct Stop: Equatable { var app: Int; var window: Int? }
+
+// The order and the selection, kept apart from the UI so the self-test can check it. Apps are process IDs, windows are window numbers.
+// Finder (`pinned`) is always first; the other apps are most recent first; an app's windows stay together, front window first.
+struct SwitcherList {
+    var mru: [Int] = []     // apps, most recent first
+    var pinned: Int?
+    var wins: [Int: [Int]] = [:]   // app → its windows, front first
+    var selected = 0
+
+    var apps: [Int] { (pinned.flatMap { mru.contains($0) ? [$0] : nil } ?? []) + mru.filter { $0 != pinned } }
+    var items: [Stop] {
+        apps.flatMap { a -> [Stop] in
+            let w = wins[a] ?? []
+            return w.isEmpty ? [Stop(app: a, window: nil)] : w.map { Stop(app: a, window: $0) }
+        }
+    }
+    mutating func activated(_ id: Int) { mru.removeAll { $0 == id }; mru.insert(id, at: 0) }
+    // Drop what quit, keep the known order, put newcomers at the back.
+    mutating func sync(_ live: [Int]) { mru = mru.filter(live.contains) + live.filter { !mru.contains($0) } }
+    // Like the system switcher: ⌘Tab lands on the app you used before this one, ⌘⇧Tab on the least recent.
+    mutating func begin(backward: Bool) {
+        guard let target = backward ? mru.last : (mru.count > 1 ? mru[1] : mru.first) else { selected = 0; return }
+        let all = items
+        selected = (backward ? all.lastIndex { $0.app == target } : all.firstIndex { $0.app == target }) ?? 0
+    }
+    mutating func step(_ by: Int) { let n = items.count; if n > 0 { selected = ((selected + by) % n + n) % n } }
+    mutating func remove(app id: Int) { mru.removeAll { $0 == id }; wins[id] = nil; selected = min(selected, max(items.count - 1, 0)) }
+    var current: Stop? { items.indices.contains(selected) ? items[selected] : nil }
+}
+
+struct PreviewWindow: Identifiable {
+    let id: Int          // the window server's window number
+    let title: String
+    let at: CGRect       // where it sits, in AppKit screen coordinates
+    let cg: CGRect       // the same in the Accessibility API's coordinates, to find it again when switching
+    let onScreen: Bool
+}
+
+struct SwitcherStop: Identifiable {
+    let app: NSRunningApplication
+    let window: PreviewWindow?
+    var id: String { "\(app.processIdentifier)-\(window?.id ?? 0)" }
+}
+
+final class SwitcherModel: ObservableObject {
+    @Published var stops: [SwitcherStop] = []
+    @Published var selected = 0
+    @Published var images: [Int: CGImage] = [:]            // by window number
+    @Published var style = SwitcherPreview.off
+    @Published var tile: CGFloat = 100
+    @Published var badges: [String: String] = [:]          // the Dock's red badges, by app name
+    @Published var names = false                           // a name under every tile, not just the selected one
+    @Published var tileFrame = CGRect.zero                 // the switcher panel
+    @Published var screenFrame = CGRect.zero
+
+    var current: SwitcherStop? { stops.indices.contains(selected) ? stops[selected] : nil }
+    // One icon per app (its first stop), however many windows it has; `index` is that stop's place in `stops`.
+    var rows: [(index: Int, stop: SwitcherStop)] {
+        stops.enumerated().filter { i, s in i == 0 || stops[i - 1].app.processIdentifier != s.app.processIdentifier }.map { (index: $0.offset, stop: $0.element) }
+    }
+    var selectedRow: Int { rows.lastIndex { $0.stop.app.processIdentifier == current?.app.processIdentifier } ?? 0 }
+    var selectedWindows: [PreviewWindow] { stops.filter { $0.app.processIdentifier == current?.app.processIdentifier }.compactMap(\.window) }
+}
+
+final class AppSwitcher {
+    static let shared = AppSwitcher()
+    private var list = SwitcherList()
+    private let model = SwitcherModel()
+    private var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+    private var panel: NSPanel?
+    private var backdrop: NSPanel?            // draws the previews
+    private var previewTask: Task<Void, Never>?
+    private var windowTable: [Int: PreviewWindow] = [:]   // by window number, for the stops on show
+    private var scWindows: [Int: SCWindow] = [:]
+    private var requested = Set<Int>()                    // window numbers already being captured
+    private var fullPreview = false
+    // macOS can't draw a window that's on another desktop (or minimized), so the picture taken the last time it was on screen is kept.
+    private var cache: [Int: CGImage] = [:]
+    private var active = false                // ⌘ is down and a selection is in progress
+    private var shown = false
+    private var swallowed = Set<Int>()        // keys whose press we ate, so their release is eaten too
+    private var timer: Timer?
+
+    var enabled: Bool { UserDefaults.standard.bool(forKey: "appSwitcher") }
+    var running: Bool { tap != nil }
+
+    func start() {
+        let nc = NSWorkspace.shared.notificationCenter
+        nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            if let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app.activationPolicy == .regular, app != .current {
+                self?.list.activated(Int(app.processIdentifier))
+            }
+            self?.scheduleWarm()
+        }
+        nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.scheduleWarm() }
+        list.sync(liveApps().map { Int($0.processIdentifier) })
+        if let front = NSWorkspace.shared.frontmostApplication, front.activationPolicy == .regular, front != .current { list.activated(Int(front.processIdentifier)) }
+        // macOS switches a tap off if it's ever too slow; and it can't exist before Accessibility is granted. Both heal here.
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if !self.enabled { if self.tap != nil { self.uninstall() } }
+            else if self.tap == nil { _ = self.install() }
+            else if let t = self.tap, !CGEvent.tapIsEnabled(tap: t) { CGEvent.tapEnable(tap: t, enable: true) }
+            // What you're looking at changes (a new message, say), so the picture the switcher will show later is retaken now and then.
+            if self.tap != nil, (UserDefaults.standard.string(forKey: "switcherPreview") ?? "thumbnail") != "off", CGPreflightScreenCaptureAccess() { self.warm(frontOnly: true) }
+        }
+        if enabled { _ = install() }
+    }
+
+    // The Settings switch. Turning it on without Accessibility asks for it and leaves the switch off.
+    func setEnabled(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "appSwitcher")
+        guard on else { return uninstall() }
+        if !install() {
+            UserDefaults.standard.set(false, forKey: "appSwitcher")
+            toast("Allow Stash in Accessibility to use the App Switcher", symbol: "hand.raised")
+            AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+        }
+    }
+
+    private func install() -> Bool {
+        if tap != nil { return true }
+        guard AXIsProcessTrusted() else { return false }
+        let mask = CGEventMask((1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue) | (1 << CGEventType.flagsChanged.rawValue))
+        guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: switcherTap, userInfo: nil) else { return false }
+        tap = t
+        source = CFMachPortCreateRunLoopSource(nil, t, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: t, enable: true)
+        return true
+    }
+
+    private func uninstall() {
+        cancel()
+        if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        tap = nil; source = nil
+    }
+
+    // Called for every key event, on the main thread. Returns true to swallow the event. Keep it quick.
+    func handle(_ type: CGEventType, _ e: CGEvent) -> Bool {
+        switch type {
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return false
+        case .flagsChanged:
+            if active && !e.flags.contains(.maskCommand) { commit() }
+            return false
+        case .keyUp:
+            return swallowed.remove(Int(e.getIntegerValueField(.keyboardEventKeycode))) != nil
+        case .keyDown:
+            let key = Int(e.getIntegerValueField(.keyboardEventKeycode))
+            let cmd = e.flags.contains(.maskCommand)
+            if active && !cmd { commit(); return false } // missed the ⌘ release (the tap was off): don't stay stuck
+            guard cmd, e.flags.intersection([.maskControl, .maskAlternate]).isEmpty else { return false }
+            if key == kVK_Tab { swallowed.insert(key); advance(backward: e.flags.contains(.maskShift)); return true }
+            guard active, [kVK_LeftArrow, kVK_RightArrow, kVK_Escape, kVK_ANSI_Q, kVK_ANSI_H].contains(key) else { return false }
+            swallowed.insert(key)
+            switch key {
+            case kVK_LeftArrow: step(-1)
+            case kVK_RightArrow: step(1)
+            case kVK_Escape: cancel()
+            case kVK_ANSI_Q: if shown { quitSelected() }
+            default: if shown { hideSelected() }
+            }
+            return true
+        default: return false
+        }
+    }
+
+    private func liveApps() -> [NSRunningApplication] {
+        NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0 != .current && !$0.isTerminated }
+    }
+    private func app(_ id: Int) -> NSRunningApplication? { NSRunningApplication(processIdentifier: pid_t(id)) }
+
+    private func advance(backward: Bool) {
+        if active { return step(backward ? -1 : 1) }
+        list.pinned = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first.map { Int($0.processIdentifier) }
+        list.sync(liveApps().map { Int($0.processIdentifier) })
+        loadWindows()
+        refreshBadges()
+        guard list.items.count > 1 else { return }
+        list.begin(backward: backward)
+        active = true
+        // A quick ⌘Tab-and-release switches without the panel ever flashing up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in if self?.active == true { self?.show() } }
+    }
+
+    // Every window of every app, listed by the window server (cheap, and the same call sees other desktops and minimized windows).
+    private func loadWindows() {
+        let table = Self.cgWindows(), apps = list.apps, screens = NSScreen.screens.map(\.frame)
+        var ordered = [[PreviewWindow]](repeating: [], count: apps.count)
+        let lock = NSLock()
+        // Each app is asked separately, all at once, so one that's slow to answer costs 0.15 s in total, not 0.15 s each.
+        DispatchQueue.concurrentPerform(iterations: apps.count) { i in
+            let r = Self.frontFirst(table[apps[i]] ?? [], pid: apps[i], screens: screens)
+            lock.lock(); ordered[i] = r; lock.unlock()
+        }
+        windowTable = [:]
+        list.wins = [:]
+        for (i, a) in apps.enumerated() { list.wins[a] = ordered[i].map(\.id) }
+        for ws in table.values { for w in ws { windowTable[w.id] = w } }
+    }
+
+    // The window server doesn't order windows on other desktops by recency, but the app itself does (its Accessibility window list runs
+    // front to back), so an app with several windows is put in that order, matching by title. Untitled ones keep their place at the back.
+    private static func frontFirst(_ ws: [PreviewWindow], pid: Int, screens: [CGRect]) -> [PreviewWindow] {
+        guard ws.count > 1 || ws.contains(where: { !$0.onScreen }) else { return ws }
+        let ax = AXUIElementCreateApplication(pid_t(pid))
+        AXUIElementSetMessagingTimeout(ax, 0.15)
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(ax, kAXWindowsAttribute as CFString, &v) == .success, let axw = v as? [AXUIElement] else { return ws }
+        // A window the app keeps hidden (a closed Settings window, say) is in the window server's list but not the app's: drop it.
+        let frames = axw.map { w -> CGRect in
+            var p = CGPoint.zero, s = CGSize.zero, x: CFTypeRef?
+            if AXUIElementCopyAttributeValue(w, kAXPositionAttribute as CFString, &x) == .success, let x { AXValueGetValue(x as! AXValue, .cgPoint, &p) }
+            if AXUIElementCopyAttributeValue(w, kAXSizeAttribute as CFString, &x) == .success, let x { AXValueGetValue(x as! AXValue, .cgSize, &s) }
+            return CGRect(origin: p, size: s)
+        }
+        // (A full-screen app's window, on its own desktop, isn't in the app's list either, so one as wide as a screen stays.)
+        let ws = ws.filter { w in w.onScreen || screens.contains { abs($0.width - w.cg.width) < 2 } || frames.contains { abs($0.minX - w.cg.minX) < 2 && abs($0.width - w.cg.width) < 2 && abs($0.height - w.cg.height) < 2 } }
+        var titles: [String] = axw.map { w in
+            var t: CFTypeRef?
+            return AXUIElementCopyAttributeValue(w, kAXTitleAttribute as CFString, &t) == .success ? (t as? String ?? "") : ""
+        }
+        let rank = ws.map { w -> Int in
+            guard let i = titles.firstIndex(of: w.title), !w.title.isEmpty else { return Int.max }
+            titles[i] = "\u{0}used"
+            return i
+        }
+        return ws.indices.sorted { rank[$0] != rank[$1] ? rank[$0] < rank[$1] : $0 < $1 }.map { ws[$0] }
+    }
+
+    // Real windows only: not menu-bar copies, helpers or popovers. One that isn't on screen must have a title (which needs Screen Recording).
+    static func cgWindows(onScreenOnly: Bool = false) -> [Int: [PreviewWindow]] {
+        let info = CGWindowListCopyWindowInfo(onScreenOnly ? [.optionOnScreenOnly, .excludeDesktopElements] : [.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let screens = NSScreen.screens.map(\.frame), mainHeight = screens.first?.height ?? 0
+        let me = Int(ProcessInfo.processInfo.processIdentifier)
+        var out: [Int: [PreviewWindow]] = [:], seen = Set<String>()
+        for w in info {
+            guard (w[kCGWindowLayer as String] as? Int) == 0, let pid = w[kCGWindowOwnerPID as String] as? Int, pid != me,
+                  let id = w[kCGWindowNumber as String] as? Int, let bounds = w[kCGWindowBounds as String] as? NSDictionary,
+                  let f = CGRect(dictionaryRepresentation: bounds as CFDictionary), f.width > 80, f.height > 60,
+                  (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.05 else { continue }
+            let on = (w[kCGWindowIsOnscreen as String] as? Bool) == true
+            let title = w[kCGWindowName as String] as? String ?? ""
+            let at = CGRect(x: f.minX, y: mainHeight - f.maxY, width: f.width, height: f.height)
+            guard on || !title.isEmpty, screens.contains(where: { $0.intersects(at) }),
+                  seen.insert("\(pid)|\(f)|\(title)").inserted, (out[pid]?.count ?? 0) < 4 else { continue }
+            out[pid, default: []].append(PreviewWindow(id: id, title: title, at: at, cg: f, onScreen: on))
+        }
+        return out
+    }
+
+    private func step(_ by: Int) { list.step(by); model.selected = list.selected; captureSelected() }
+
+    private func commit() {
+        guard active else { return }
+        let stop = list.current
+        let target = stop.flatMap { app($0.app) }
+        let win = stop?.window.flatMap { windowTable[$0] }
+        let siblings = stop.map { (list.wins[$0.app] ?? []).compactMap { windowTable[$0] } } ?? []
+        close()
+        if let target { Self.bringToFront(target, window: win, siblings: siblings) }
+    }
+
+    private func cancel() { if active { close() } }
+
+    private func close() {
+        active = false; shown = false
+        previewTask?.cancel()
+        panel?.orderOut(nil)
+        backdrop?.orderOut(nil)
+        model.images = [:]
+        scWindows = [:]; requested = []
+    }
+
+    private func quitSelected() {
+        guard let s = list.current else { return }
+        app(s.app)?.terminate()
+        list.remove(app: s.app)
+        refresh()
+    }
+
+    private func hideSelected() {
+        if let s = list.current { app(s.app)?.hide() }
+        model.objectWillChange.send()
+    }
+
+    private func refresh() {
+        model.stops = list.items.compactMap { st in app(st.app).map { SwitcherStop(app: $0, window: st.window.flatMap { windowTable[$0] }) } }
+        model.selected = list.selected
+        if model.stops.isEmpty { return cancel() }
+        resize()
+    }
+
+    private func show() {
+        if panel == nil {
+            panel = Self.makePanel(level: NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1))
+            panel?.contentView = NSHostingView(rootView: SwitcherView(model: model) { [weak self] i in
+                self?.list.selected = i; self?.model.selected = i; self?.commit()
+            })
+            // Draws the previews: a card above the switcher, or the window itself where it sits on screen.
+            backdrop = Self.makePanel(level: .popUpMenu)
+            backdrop?.hasShadow = false
+            backdrop?.ignoresMouseEvents = true
+            backdrop?.contentView = NSHostingView(rootView: SwitcherBackdrop(model: model))
+        }
+        var style = SwitcherPreview(rawValue: UserDefaults.standard.string(forKey: "switcherPreview") ?? "") ?? .thumbnail
+        if style != .off && !CGPreflightScreenCaptureAccess() { style = .off }
+        model.style = style
+        model.names = UserDefaults.standard.string(forKey: "switcherNames") == "always"
+        model.badges = badgeCache
+        shown = true
+        refresh()
+        if style != .off, let screen { backdrop?.setFrame(screen.frame, display: true); backdrop?.orderFrontRegardless() }
+        panel?.orderFrontRegardless() // never makes Stash the active app, so the app underneath keeps its place
+        fullPreview = style == .full
+        if style != .off { loadPreviews() }
+    }
+
+    private static func makePanel(level: NSWindow.Level) -> NSPanel {
+        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.level = level
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        p.isReleasedWhenClosed = false
+        return p
+    }
+
+    private var screen: NSScreen? {
+        NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens.first
+    }
+
+    private func resize() {
+        guard let panel, let screen else { return }
+        model.tile = SwitcherView.tile(count: model.rows.count, screenWidth: screen.frame.width)
+        let size = SwitcherView.size(count: model.rows.count, tile: model.tile, names: model.names)
+        let frame = NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.midY - size.height / 2, width: size.width, height: size.height)
+        panel.setFrame(frame, display: true)
+        model.tileFrame = frame
+        model.screenFrame = screen.frame
+    }
+
+    private var badgeCache: [String: String] = [:]
+    // Read off the main thread, so opening the switcher never waits for the Dock; the last reading is shown, and the new one lands a moment later.
+    private func refreshBadges() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let b = self?.dockBadges() ?? [:]
+            DispatchQueue.main.async { self?.badgeCache = b; self?.model.badges = b }
+        }
+    }
+
+    // The red badges on the Dock's icons, read through Accessibility (the Dock exposes each as a status label).
+    private func dockBadges() -> [String: String] {
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return [:] }
+        let ax = AXUIElementCreateApplication(dock.processIdentifier)
+        AXUIElementSetMessagingTimeout(ax, 0.3)
+        func kids(_ e: AXUIElement) -> [AXUIElement] {
+            var v: CFTypeRef?
+            return AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &v) == .success ? (v as? [AXUIElement] ?? []) : []
+        }
+        func text(_ e: AXUIElement, _ a: String) -> String? {
+            var v: CFTypeRef?
+            return AXUIElementCopyAttributeValue(e, a as CFString, &v) == .success ? v as? String : nil
+        }
+        var out: [String: String] = [:]
+        for list in kids(ax) { for item in kids(list) { if let t = text(item, kAXTitleAttribute), let b = text(item, "AXStatusLabel"), !b.isEmpty { out[t] = b } } }
+        return out
+    }
+
+    // MARK: previews
+
+    // Windows on other desktops can't be photographed, so every time you change app or desktop the windows on screen are photographed
+    // after a moment (a debounce), and that picture is what the switcher shows once they're out of sight.
+    private var warmWork: DispatchWorkItem?
+    func scheduleWarm() {
+        guard enabled, running, (UserDefaults.standard.string(forKey: "switcherPreview") ?? "thumbnail") != "off", CGPreflightScreenCaptureAccess() else { return }
+        warmWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.warm() }
+        warmWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
+    }
+
+    private var warming = false
+    private func warm(frontOnly: Bool = false) {
+        guard !active, !warming else { return }
+        // The timer's refresh pauses when you've been away from the keyboard for a couple of minutes.
+        if frontOnly, CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) > 120 { return }
+        let front = NSWorkspace.shared.frontmostApplication.map { Int($0.processIdentifier) }
+        let real = Set(Self.cgWindows(onScreenOnly: true).filter { !frontOnly || $0.key == front }.values.flatMap { $0.map(\.id) })
+        guard !real.isEmpty else { return }
+        warming = true
+        Task { [weak self] in
+            var fresh: [Int: CGImage] = [:]
+            if let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) {
+                for sw in content.windows.filter({ real.contains(Int($0.windowID)) }).prefix(24) {
+                    if let img = await Self.grab(sw, scale: min(2, 700 / max(sw.frame.width, sw.frame.height))) { fresh[Int(sw.windowID)] = img }
+                }
+            }
+            await MainActor.run { for (id, img) in fresh { self?.cache[id] = img }; self?.warming = false }
+        }
+    }
+
+    // Takes the picture of every window (other desktops included) in the background, the selected one first.
+    private func loadPreviews() {
+        previewTask?.cancel()
+        previewTask = Task {
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) else { return }
+            var sc: [Int: SCWindow] = [:]
+            for w in content.windows { sc[Int(w.windowID)] = w }
+            await MainActor.run {
+                guard !Task.isCancelled else { return }
+                self.scWindows = sc
+                self.cache = self.cache.filter { sc[$0.key] != nil } // windows that closed are forgotten
+                self.captureSelected()
+                // The app you're leaving is photographed whatever the mode, so it has a picture next time it's off screen.
+                if let front = self.list.mru.first { for st in self.model.stops where Int(st.app.processIdentifier) == front { self.capture(st.window) } }
+                // Thumbnails are small and cheap, so the others are ready before you get to them. Full-size ones wait their turn.
+                if !self.fullPreview { for st in self.model.stops { self.capture(st.window) } }
+            }
+        }
+    }
+
+    private func captureSelected() { capture(model.current?.window) }
+
+    private func capture(_ w: PreviewWindow?) {
+        guard let w, !requested.contains(w.id) else { return }
+        requested.insert(w.id)
+        let model = model, full = fullPreview
+        guard w.onScreen, let sw = scWindows[w.id] else {
+            if let c = cache[w.id] { model.images[w.id] = c }
+            return
+        }
+        // Not tied to the switcher closing: a quick ⌘Tab-and-release still refreshes the picture of the window you left.
+        Task { [weak self] in
+            guard let img = await Self.grab(sw, scale: full ? 2 : min(2, 700 / max(sw.frame.width, sw.frame.height))) else { return }
+            await MainActor.run {
+                if !full { self?.cache[w.id] = img } // full-size ones are for this showing only
+                if self?.scWindows[w.id] != nil { model.images[w.id] = img }
+            }
+        }
+    }
+
+    private static func grab(_ sw: SCWindow, scale k: CGFloat) async -> CGImage? {
+        let cfg = SCStreamConfiguration()
+        cfg.width = max(Int(sw.frame.width * k), 1); cfg.height = max(Int(sw.frame.height * k), 1)
+        cfg.showsCursor = false
+        cfg.ignoreShadowsSingleWindow = true
+        guard let img = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: sw), configuration: cfg), !isBlank(img) else { return nil }
+        return img
+    }
+
+    // A window that's no longer on screen comes back fully transparent; that mustn't replace a good picture.
+    private static func isBlank(_ img: CGImage) -> Bool {
+        var px = [UInt8](repeating: 0, count: 8 * 8 * 4)
+        guard let ctx = CGContext(data: &px, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: 8, height: 8))
+        return stride(from: 3, to: px.count, by: 4).allSatisfy { px[$0] < 12 }
+    }
+
+    // Front, un-hidden, un-minimized (the system ⌘Tab won't restore a minimized window; this does).
+    static func bringToFront(_ app: NSRunningApplication, window: PreviewWindow? = nil, siblings: [PreviewWindow] = []) {
+        if app.isHidden { app.unhide() }
+        app.activate(options: [.activateAllWindows])
+        // macOS can ignore activation from a background app, so also raise the window itself.
+        let ax = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(ax, 0.5)
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(ax, kAXWindowsAttribute as CFString, &v) == .success, let wins = v as? [AXUIElement], !wins.isEmpty else { return }
+        let minimized = { (w: AXUIElement) -> Bool in
+            var m: CFTypeRef?
+            return AXUIElementCopyAttributeValue(w, kAXMinimizedAttribute as CFString, &m) == .success && (m as? Bool) == true
+        }
+        let frame = { (w: AXUIElement) -> CGRect in
+            var p = CGPoint.zero, s = CGSize.zero, x: CFTypeRef?
+            if AXUIElementCopyAttributeValue(w, kAXPositionAttribute as CFString, &x) == .success, let x { AXValueGetValue(x as! AXValue, .cgPoint, &p) }
+            if AXUIElementCopyAttributeValue(w, kAXSizeAttribute as CFString, &x) == .success, let x { AXValueGetValue(x as! AXValue, .cgSize, &s) }
+            return CGRect(origin: p, size: s)
+        }
+        let title = { (w: AXUIElement) -> String in
+            var t: CFTypeRef?
+            return AXUIElementCopyAttributeValue(w, kAXTitleAttribute as CFString, &t) == .success ? (t as? String ?? "") : ""
+        }
+        let same = { (a: CGRect, b: CGRect) in abs(a.minX - b.minX) < 2 && abs(a.minY - b.minY) < 2 && abs(a.width - b.width) < 2 && abs(a.height - b.height) < 2 }
+        // The window you picked, found again by where it is. A second window of an app (VS Code's, say) often opens at exactly the same
+        // spot, so on a tie the title decides, and failing that its place in the stack (both lists run front to back).
+        var picked: AXUIElement?
+        if let want = window {
+            let tied = wins.filter { same(frame($0), want.cg) }
+            if tied.count > 1 {
+                let named = tied.filter { !want.title.isEmpty && title($0) == want.title }
+                if named.count == 1 { picked = named[0] } else {
+                    let k = siblings.filter { same($0.cg, want.cg) }.firstIndex { $0.id == want.id } ?? 0
+                    picked = tied.indices.contains(k) ? tied[k] : tied[0]
+                }
+            } else { picked = tied.first }
+        }
+        let target = picked ?? wins.first { !minimized($0) } ?? wins[0]
+        if minimized(target) { AXUIElementSetAttributeValue(target, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }
+        AXUIElementPerformAction(target, kAXRaiseAction as CFString)
+    }
+}
+
+// Must be a plain function: an event tap callback can't capture anything.
+private func switcherTap(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent, _ info: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
+    AppSwitcher.shared.handle(type, event) ? nil : Unmanaged.passUnretained(event)
+}
+
+// Drawn to the measurements of macOS's own switcher: a big rounded pill, icons on a 133 pt pitch (103 pt wide), a soft frosted square behind
+// the selected one, its name beneath, and the Dock's red badge on top. Liquid Glass on macOS 26, frosted material before that.
+// An app with several windows gets a tile for each.
+struct SwitcherView: View {
+    @ObservedObject var model: SwitcherModel
+    let pick: (Int) -> Void
+
+    static let sidePad: CGFloat = 20, labelH: CGFloat = 27
+    // `tile` is the pitch. It shrinks to keep a long list inside the screen.
+    static func tile(count: Int, screenWidth: CGFloat) -> CGFloat { max(56, min(133, (screenWidth * 0.92 - 2 * sidePad) / CGFloat(max(count, 1)))) }
+    static func highlight(_ tile: CGFloat) -> CGFloat { tile * 0.887 }
+    static func topPad(_ tile: CGFloat) -> CGFloat { tile * 0.21 }
+    static func size(count: Int, tile: CGFloat, names: Bool) -> NSSize {
+        NSSize(width: max(tile * CGFloat(count) + 2 * sidePad, 260), height: topPad(tile) + highlight(tile) + (names ? 30 : labelH))
+    }
+
+    // The app's name, and the window's title too when the app has more than one window.
+    var name: String {
+        guard let s = model.current else { return "" }
+        let n = s.app.localizedName ?? ""
+        let title = s.window?.title ?? ""
+        let several = model.selectedWindows.count > 1
+        return several && !title.isEmpty ? n + " — " + (title.count > 40 ? title.prefix(40) + "…" : title) : n
+    }
+
+    var body: some View {
+        let tile = model.tile, hi = Self.highlight(tile), icon = tile * 0.775 // the icon itself; its image has about 20% empty margin, hence the 1.24
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(Array(model.rows.enumerated()), id: \.element.stop.id) { r, row in
+                    let a = row.stop.app, i = r, sel = model.selectedRow
+                    ZStack {
+                        RoundedRectangle(cornerRadius: tile * 0.2, style: .continuous)
+                            .fill(.white.opacity(i == sel ? 0.24 : 0))
+                            .overlay(RoundedRectangle(cornerRadius: tile * 0.2, style: .continuous).strokeBorder(.white.opacity(i == sel ? 0.4 : 0), lineWidth: 1.5))
+                            .frame(width: hi, height: hi)
+                        Image(nsImage: a.icon ?? NSImage()).resizable().scaledToFit().frame(width: icon * 1.24, height: icon * 1.24)
+                            .opacity(a.isHidden ? 0.45 : 1)
+                        if let badge = model.badges[a.localizedName ?? ""] {
+                            Text(badge).font(.system(size: tile * 0.19, weight: .medium)).foregroundStyle(.white)
+                                .padding(.horizontal, tile * 0.08).frame(minWidth: tile * 0.37, minHeight: tile * 0.37)
+                                .background(Capsule().fill(Color(red: 0.89, green: 0.29, blue: 0.24)))
+                                .offset(x: icon / 2 - tile * 0.15, y: -icon / 2 + tile * 0.087)
+                        }
+                    }
+                    .frame(width: tile, height: hi)
+                    .overlay(alignment: .bottom) {
+                        if model.names { Text(a.localizedName ?? "").font(.system(size: 11)).lineLimit(1).frame(width: tile - 4).offset(y: 16) }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { pick(row.index) }
+                }
+            }
+            .padding(.top, Self.topPad(tile))
+            if !model.names {
+                // The name sits under the selected icon, kept inside the panel.
+                GeometryReader { g in
+                    let half = CGFloat(name.count) * 3.7 + 8
+                    let x = (g.size.width - tile * CGFloat(model.rows.count)) / 2 + (CGFloat(model.selectedRow) + 0.5) * tile
+                    Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary).lineLimit(1).fixedSize()
+                        .position(x: min(max(x, half), g.size.width - half), y: Self.labelH / 2 + 1)
+                }
+                .frame(height: Self.labelH)
+            }
+        }
+        .padding(.horizontal, Self.sidePad)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .glassPanel(min(50, (Self.topPad(tile) + hi + Self.labelH) / 2))
+    }
+}
+
+extension View {
+    @ViewBuilder func glassPanel(_ corner: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        if #available(macOS 26.0, *) {
+            self.glassEffect(.regular, in: shape)
+        } else {
+            self.background(SwitcherMaterial().clipShape(shape)).overlay(shape.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
+        }
+    }
+}
+
+struct SwitcherMaterial: NSViewRepresentable {
+    @Environment(\.colorScheme) var scheme
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.blendingMode = .behindWindow
+        v.state = .active
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = scheme == .dark ? .hudWindow : .menu }
+}
+
+// The previews. Thumbnail: a card for the selected window, floating above the switcher. Full screen: the selected window at its real
+// size, where it sits, over a veil that washes out the rest of the screen.
+struct SwitcherBackdrop: View {
+    @ObservedObject var model: SwitcherModel
+    @Environment(\.colorScheme) var scheme
+
+    var body: some View {
+        let sf = model.screenFrame
+        ZStack(alignment: .topLeading) {
+            if model.style == .full {
+                (scheme == .dark ? Color.black : Color.white).opacity(0.45)
+                if let w = model.current?.window, let img = model.images[w.id] {
+                    Image(decorative: img, scale: 1).resizable()
+                        .frame(width: w.at.width, height: w.at.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .shadow(color: .black.opacity(0.35), radius: 22, y: 8)
+                        .position(x: w.at.midX - sf.minX, y: sf.maxY - w.at.midY)
+                }
+            } else if model.style == .thumbnail {
+                card(sf)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    // A card for each window of the selected app, side by side above the switcher; the current one is ringed.
+    @ViewBuilder func card(_ sf: CGRect) -> some View {
+        if let cur = model.current, cur.window != nil {
+            let ws = model.selectedWindows
+            let gap: CGFloat = 12, maxH: CGFloat = 170
+            let widths = ws.map { w -> CGFloat in model.images[w.id].map { maxH * CGFloat($0.width) / CGFloat(max($0.height, 1)) } ?? 190 }
+            let k = min(1, (sf.width * 0.9) / max(widths.reduce(0, +) + gap * CGFloat(ws.count - 1), 1)) // shrink together to fit the screen
+            let h = maxH * k
+            HStack(spacing: gap * k) {
+                ForEach(Array(ws.enumerated()), id: \.element.id) { i, w in
+                    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    Group {
+                        if let img = model.images[w.id] {
+                            Image(decorative: img, scale: 1).resizable()
+                        } else {
+                            VStack(spacing: 6) {
+                                Image(nsImage: cur.app.icon ?? NSImage()).resizable().scaledToFit().frame(width: 40 * k, height: 40 * k)
+                                Text("Switch to it once to preview").font(.system(size: 10)).foregroundStyle(.secondary)
+                            }.frame(maxWidth: .infinity, maxHeight: .infinity).glassPanel(12)
+                        }
+                    }
+                    .frame(width: widths[i] * k, height: h)
+                    .clipShape(shape)
+                    .overlay(shape.strokeBorder(w.id == cur.window?.id ? Color.accentColor : .white.opacity(0.25), lineWidth: w.id == cur.window?.id ? 3 : 0.5))
+                    .shadow(color: .black.opacity(0.35), radius: 14, y: 5)
+                }
+            }
+            .position(x: model.tileFrame.midX - sf.minX, y: sf.maxY - (model.tileFrame.maxY + 18) - h / 2)
+        }
+    }
+}

@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         setupPanel()
         Notch.shared.start()
         WindowSnap.shared.start()
+        AppSwitcher.shared.start()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = menuBarGlyph()
@@ -284,8 +285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         }
         switch e.keyCode {
-        case 124, 125: m.selection = min(m.selection + 1, max(items.count - 1, 0)); return true
-        case 123, 126: m.selection = max(m.selection - 1, 0); return true
+        case 124 where m.query.isEmpty, 125: m.selection = min(m.selection + 1, max(items.count - 1, 0)); return true
+        case 123 where m.query.isEmpty, 126: m.selection = max(m.selection - 1, 0); return true
         case 36 where cmd, 76 where cmd:
             let q = m.query.trimmingCharacters(in: .whitespaces)
             if q.count >= 2, let t = allTools.first(where: { $0.matches(q) }) { m.act { launch(t) } }
@@ -313,8 +314,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return true
         }
         switch e.keyCode {
-        case 124, 125: m.selection = min(m.selection + 1, max(items.count + apps.count - 1, 0)); return true
-        case 123, 126: m.selection = max(m.selection - 1, 0); return true
+        case 124 where m.query.isEmpty, 125: m.selection = min(m.selection + 1, max(items.count + apps.count - 1, 0)); return true
+        case 123 where m.query.isEmpty, 126: m.selection = max(m.selection - 1, 0); return true
         case 36, 76:
             if let a = m.glanceAnswer?.copied {
                 // Straight to the pasteboard (not copyText), so the answer also lands in clip history.

@@ -113,6 +113,31 @@ func runSelfTest() {
     UserDefaults.standard.set("glance,bogus,clips", forKey: "shelfOrder")
     precondition(ShelfMode.ordered == [.glance, .clips, .shortcuts]) // unknown names dropped, missing tabs appended
     UserDefaults.standard.set(savedOrder, forKey: "shelfOrder")
+    // App Switcher: most recent first; ⌘Tab lands on the previous app, ⌘⇧Tab on the last; the selection wraps; quit apps drop out
+    var sw = SwitcherList(); sw.sync([1, 2, 3, 4])
+    sw.activated(3)
+    precondition(sw.apps == [3, 1, 2, 4] && sw.items.map(\.app) == [3, 1, 2, 4])
+    sw.begin(backward: false); precondition(sw.current?.app == 1)
+    sw.step(1); sw.step(1); sw.step(1); precondition(sw.current?.app == 3) // 4 apps: wrapped past the end
+    sw.begin(backward: true); precondition(sw.current?.app == 4)
+    sw.step(-1); precondition(sw.current?.app == 2)
+    sw.sync([2, 3, 5]); precondition(sw.apps == [3, 2, 5]) // 1 and 4 quit, 5 is new and goes last
+    sw.selected = 2; sw.remove(app: 5); precondition(sw.apps == [3, 2] && sw.current?.app == 2)
+    // Finder is pinned first, but ⌘Tab still goes to the app you used before this one
+    var pin = SwitcherList(); pin.pinned = 9; pin.sync([1, 2, 9, 3]); pin.activated(2)
+    precondition(pin.apps == [9, 2, 1, 3])
+    pin.begin(backward: false); precondition(pin.current?.app == 1)
+    pin.begin(backward: true); precondition(pin.current?.app == 3)
+    pin.activated(9); pin.begin(backward: false); precondition(pin.current?.app == 2 && pin.apps.first == 9)
+    var one = SwitcherList(); one.sync([7]); one.begin(backward: false); precondition(one.current?.app == 7)
+    // Every window is a stop: with the editor (2) having two windows, ⌘Tab from app 1 lands on the first, the next ⌘Tab on the second
+    var win = SwitcherList(); win.sync([1, 2, 3]); win.wins = [2: [20, 21], 3: [30]]
+    precondition(win.items == [Stop(app: 1, window: nil), Stop(app: 2, window: 20), Stop(app: 2, window: 21), Stop(app: 3, window: 30)])
+    win.begin(backward: false); precondition(win.current == Stop(app: 2, window: 20))
+    win.step(1); precondition(win.current == Stop(app: 2, window: 21))
+    win.step(1); precondition(win.current == Stop(app: 3, window: 30))
+    win.step(1); precondition(win.current == Stop(app: 1, window: nil)) // wraps
+    win.begin(backward: true); precondition(win.current == Stop(app: 3, window: 30))
     // tools
     precondition(Set(allTools.map(\.id)).count == allTools.count && allTools.count == 54)
     // PDF → Markdown: sizes become heading levels, bullets become lists, wrapped lines and hyphens rejoin,
@@ -217,8 +242,8 @@ func runSelfTest() {
     for s in ["2x + 3y = 5", "2x + 1", "1 + 1 = 2", "e = 2", "x = ", "x = 1 = 2", "foo = 3", "2048"] { precondition(calcAnswer(s) == nil, "solve \(s) should be nil") }
     precondition(calcLooksLikeMath("(2x+1 = 3") && !calcLooksLikeMath("x (notes"))
     precondition(parenBalance("(3+4") == 1 && parenBalance("(1)") == 0 && parenBalance("2*(1+2))") == -1 && parenBalance(")(") == -1)
+    precondition(allTools.contains { $0.id == "empty-trash" && $0.quick != nil }, "Empty Trash runs from the Shortcuts bar")
+    precondition(emptyTrashScript == "tell application \"Finder\" to empty trash")
     print("selftest ok")
     exit(0)
 }
-    precondition(allTools.contains { $0.id == "empty-trash" && $0.quick != nil }, "Empty Trash runs from the Shortcuts bar")
-    precondition(emptyTrashScript == "tell application \"Finder\" to empty trash")

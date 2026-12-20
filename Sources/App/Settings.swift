@@ -64,6 +64,9 @@ struct SettingsView: View {
     @AppStorage("notchHover") var notchHover = true
     @AppStorage("notchHUD") var notchHUD = true
     @AppStorage("autoUpdate") var autoUpdate = true
+    @AppStorage("appSwitcher") var appSwitcher = false
+    @AppStorage("switcherPreview") var switcherPreview = "thumbnail"
+    @AppStorage("switcherNames") var switcherNames = "focused"
     @AppStorage("ignoredApps") var ignored = ""
     @AppStorage("screenshotsOn") var shotsOn = false
     @AppStorage("screenshotFolder") var shotFolder = ""
@@ -91,6 +94,21 @@ struct SettingsView: View {
                 Toggle("Show tools in Spotlight", isOn: $spotlightTools)
                     .onChange(of: spotlightTools) { updateSpotlight() }
                     .help("Search “compress pdf” or “stay awake” with ⌘Space. Only tools are listed — never your clipboard.")
+                Toggle("Use Stash's App Switcher for ⌘Tab", isOn: $appSwitcher)
+                    .onChange(of: appSwitcher) { _, on in
+                        AppSwitcher.shared.setEnabled(on)
+                        appSwitcher = AppSwitcher.shared.enabled // stays off if Accessibility isn't allowed yet
+                    }
+                    .help("Replaces the system ⌘Tab. ⌘Tab / ⌘⇧Tab step through apps, ←/→ move, ⌘Q quits and ⌘H hides the selected app, ⌘Esc cancels. Needs Accessibility.")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Switcher previews")
+                    PreviewStylePicker(selection: $switcherPreview)
+                        .onChange(of: switcherPreview) { _, v in if v != "off" && !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() } }
+                }
+                .disabled(!appSwitcher)
+                .help("Needs Screen Recording; without it the switcher works but shows no previews.")
+                Picker("Switcher tile names", selection: $switcherNames) { Text("When focused").tag("focused"); Text("Always").tag("always") }
+                    .pickerStyle(.segmented).disabled(!appSwitcher)
                 Toggle("Check for updates automatically", isOn: $autoUpdate)
                     .help("Once a day, asks GitHub whether there's a newer Stash. Installing always asks first.")
                 Button("Show Welcome Guide") { showWelcome() }
@@ -199,5 +217,47 @@ struct ShelfOrderSection: View {
     }
     func move(_ order: [ShelfMode], _ i: Int, _ by: Int) {
         var o = order; o.swapAt(i, i + by); ShelfMode.saveOrder(o)
+    }
+}
+
+// Settings → the three ways the switcher can preview a window, each drawn as a tiny screen.
+struct PreviewStylePicker: View {
+    @Binding var selection: String
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            card("off", "No preview", "Just the switcher")
+            card("thumbnail", "Thumbnail", "A small picture of each window, above the switcher")
+            card("full", "Full screen", "The window shown full size, right where it is")
+        }
+    }
+
+    func card(_ id: String, _ title: String, _ caption: String) -> some View {
+        let on = selection == id
+        return Button { selection = id } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                MiniScreen(kind: id).frame(height: 58)
+                Label(title, systemImage: on ? "largecircle.fill.circle" : "circle").font(.system(size: 11, weight: .semibold)).foregroundStyle(on ? Color.accentColor : .primary)
+                Text(caption).font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary.opacity(0.4)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(on ? Color.accentColor : .clear, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct MiniScreen: View {
+    let kind: String
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(LinearGradient(colors: [.blue.opacity(0.75), .cyan.opacity(0.45)], startPoint: .bottomLeading, endPoint: .topTrailing))
+            if kind == "full" { RoundedRectangle(cornerRadius: 3).fill(.white.opacity(0.92)).frame(width: 62, height: 32).offset(y: -12) }
+            if kind == "thumbnail" { HStack(spacing: 3) { RoundedRectangle(cornerRadius: 2).fill(.white.opacity(0.92)).frame(width: 24, height: 16); RoundedRectangle(cornerRadius: 2).fill(.white.opacity(0.7)).frame(width: 14, height: 16) }.offset(y: -28) }
+            RoundedRectangle(cornerRadius: 5, style: .continuous).fill(.white.opacity(0.45)).frame(width: 58, height: 14)
+                .overlay(HStack(spacing: 4) { ForEach(0..<3, id: \.self) { i in RoundedRectangle(cornerRadius: 2).fill(i == 1 ? Color.blue.opacity(0.9) : .white.opacity(0.9)).frame(width: 9, height: 9) } })
+                .offset(y: -6)
+        }
     }
 }
