@@ -138,6 +138,37 @@ func runSelfTest() {
     win.step(1); precondition(win.current == Stop(app: 3, window: 30))
     win.step(1); precondition(win.current == Stop(app: 1, window: nil)) // wraps
     win.begin(backward: true); precondition(win.current == Stop(app: 3, window: 30))
+    // Window book: each case is something macOS really did (see ~/Library/Logs/Stash/switcher.log), and none may lose a window or its picture.
+    func W(_ id: Int, x: CGFloat = 0, on: Bool = true, title: String = "t", z: Int = 0, w: CGFloat = 400) -> PreviewWindow {
+        PreviewWindow(id: id, title: title, at: CGRect(x: x, y: 0, width: w, height: 300), cg: CGRect(x: x, y: 0, width: w, height: 300), onScreen: on, z: z)
+    }
+    let scr = [CGRect(x: 0, y: 0, width: 1000, height: 800)]
+    var book = WindowBook()
+    _ = book.update(snapshot: [1: [W(10)], 2: [W(20)], 3: [W(30)]], rawIDs: [10, 20, 30], livePIDs: [1, 2, 3], screens: scr)
+    precondition(book.realIDs == [10, 20, 30])
+    // a half-empty list mid desktop-switch (7 windows became 2): the others are still listed, so they stay, though not "on screen"
+    var up = book.update(snapshot: [1: [W(10)]], rawIDs: [10, 20, 30], livePIDs: [1, 2, 3], screens: scr)
+    precondition(up.gone.isEmpty && up.windows[2]?.first?.id == 20 && up.windows[2]?.first?.onScreen == false && up.windows[3]?.count == 1)
+    // a window sliding through coordinates outside every screen keeps where it was; an empty title keeps the old one
+    up = book.update(snapshot: [1: [W(10, x: -3071, title: "")]], rawIDs: [10, 20, 30], livePIDs: [1, 2, 3], screens: scr)
+    precondition(book.entries[10]?.win.at.minX == 0 && book.entries[10]?.win.title == "t")
+    // really closed (the window server no longer lists it) or its app quit: gone, and its picture should go with it
+    up = book.update(snapshot: [2: [W(20)]], rawIDs: [20, 30], livePIDs: [1, 2, 3], screens: scr)
+    precondition(up.gone == [10] && up.windows[3]?.first?.id == 30)
+    up = book.update(snapshot: [2: [W(20)]], rawIDs: [20, 30], livePIDs: [1, 2], screens: scr)
+    precondition(up.gone == [30])
+    // never seen on screen (a hidden Settings window) and no longer passing the filters: not kept
+    book = WindowBook()
+    _ = book.update(snapshot: [1: [W(40, on: false)]], rawIDs: [40], livePIDs: [1], screens: scr)
+    up = book.update(snapshot: [:], rawIDs: [40], livePIDs: [1], screens: scr)
+    precondition(up.gone == [40] && up.windows.isEmpty)
+    // a picture: blank (not on screen), covered (Chromium app not painting: Claude read 56 of 64 see-through) and good
+    precondition(Shot(seeThrough: 64) == .blank && Shot(seeThrough: 56) == .covered && Shot(seeThrough: 33) == .covered
+                 && Shot(seeThrough: 32) == .good && Shot(seeThrough: 0) == .good)
+    // only a window fully under another is skipped by the background capture
+    precondition(occludedWindows([W(1, z: 0), W(2, z: 1, w: 100)]) == [2])
+    precondition(occludedWindows([W(1, z: 0, w: 300), W(2, z: 1, w: 400)]).isEmpty)
+    precondition(occludedWindows([W(1, z: 0, w: 100), W(2, z: 1)]).isEmpty) // a small one in front doesn't hide the big one
     // tools
     precondition(Set(allTools.map(\.id)).count == allTools.count && allTools.count == 54)
     // PDF → Markdown: sizes become heading levels, bullets become lists, wrapped lines and hyphens rejoin,

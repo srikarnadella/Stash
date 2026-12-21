@@ -72,6 +72,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Welcome Guide", action: #selector(showOnboarding), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Switcher Tour", action: #selector(showSwitcherTour), keyEquivalent: "").target = self
+        NotificationCenter.default.addObserver(self, selector: #selector(showSwitcherTour), name: .showSwitcherTour, object: nil)
         menu.addItem(withTitle: "About Stash", action: #selector(showAbout), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -491,6 +493,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         NSApp.activate()
         onboardingWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    var tourWindow: NSWindow?
+    let tour = SwitcherTour()
+    @objc func showSwitcherTour() {
+        tour.step = 0
+        if tourWindow == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 500), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+            w.titlebarAppearsTransparent = true
+            w.titleVisibility = .hidden
+            w.isMovableByWindowBackground = true
+            w.isReleasedWhenClosed = false
+            w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            w.contentView = NSHostingView(rootView: SwitcherTourView(t: tour))
+            w.center()
+            tourWindow = w
+            tour.finish = { [weak w] in w?.close() }
+        }
+        NSApp.activate()
+        tourWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc func togglePause() {

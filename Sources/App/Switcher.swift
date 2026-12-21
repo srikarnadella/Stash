@@ -11,6 +11,22 @@ import ScreenCaptureKit
 
 enum SwitcherPreview: String { case off, thumbnail, full }
 
+// Debug log of what the switcher and its previews are doing: ~/Library/Logs/Stash/switcher.log. App names and window numbers only,
+// never window titles or contents. Trimmed to its last ~500 KB when it passes 1 MB.
+// ponytail: always on while the preview bugs are chased; gate it behind a default (or delete it) once they're settled.
+private let logQueue = DispatchQueue(label: "stash.switcherlog")
+private let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Stash/switcher.log")
+func slog(_ msg: @autoclosure () -> String) {
+    let line = "\(Date().formatted(.iso8601.time(includingFractionalSeconds: true))) \(msg())\n"
+    logQueue.async {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let size = (try? fm.attributesOfItem(atPath: logURL.path))?[.size] as? Int, size > 1_000_000, let d = try? Data(contentsOf: logURL) { try? d.suffix(500_000).write(to: logURL) }
+        if !fm.fileExists(atPath: logURL.path) { fm.createFile(atPath: logURL.path, contents: nil) }
+        if let h = try? FileHandle(forWritingTo: logURL) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+    }
+}
+
 // One place ⌘Tab can land: a window, or an app that has none.
 struct Stop: Equatable { var app: Int; var window: Int? }
 
@@ -43,12 +59,66 @@ struct SwitcherList {
     var current: Stop? { items.indices.contains(selected) ? items[selected] : nil }
 }
 
+// What a picture capture turned out to be, from how many of 64 sample points are see-through. Blank: the window isn't on screen. Covered:
+// the app isn't painting it (Chromium apps stop when something sits over them), so it's mostly empty. Only a good one may be saved.
+enum Shot {
+    case blank, covered, good
+    init(seeThrough t: Int) { self = t >= 64 ? .blank : t > 32 ? .covered : .good }
+}
+
+// Windows fully under another one in front of them (`z` is front to back; pass on-screen windows only). Their apps may not paint them,
+// so a capture would be wasted, and the picture already saved is kept.
+func occludedWindows(_ ws: [PreviewWindow]) -> Set<Int> {
+    Set(ws.filter { w in ws.contains { $0.z < w.z && $0.cg.contains(w.cg) } }.map(\.id))
+}
+
+// What the switcher knows about each window. A reading from macOS is evidence, not truth: an empty title, coordinates mid-animation, a
+// short list and a failed capture all happen on a healthy desktop. So a window, once seen on screen, stays until the window server no
+// longer lists it at all (or its app quits); the filters in cgWindows only decide whether a window gets in. AltTab's model works the
+// same way: silence in one snapshot is not a verdict.
+struct WindowBook {
+    struct Entry { var win: PreviewWindow; var pid: Int; var real: Bool }
+    var entries: [Int: Entry] = [:]
+    var realIDs: Set<Int> { Set(entries.filter { $0.value.real }.keys) }
+
+    // snapshot: windows that passed the filters, by app, front first. rawIDs: every window the server lists, unfiltered.
+    // livePIDs: running apps. Returns the windows to show per app, and the ids that are gone for good.
+    mutating func update(snapshot: [Int: [PreviewWindow]], rawIDs: Set<Int>, livePIDs: Set<Int>, screens: [CGRect]) -> (windows: [Int: [PreviewWindow]], gone: Set<Int>) {
+        var merged: [Int: [PreviewWindow]] = [:], seen = Set<Int>()
+        for (pid, ws) in snapshot {
+            for var w in ws {
+                let old = entries[w.id]
+                if let o = old {
+                    // Mid desktop-switch a window slides through coordinates outside every screen: keep where it was. Same for a title that goes empty.
+                    if !screens.contains(where: { $0.intersects(w.at) }) { w = PreviewWindow(id: w.id, title: w.title, at: o.win.at, cg: o.win.cg, onScreen: w.onScreen, z: w.z) }
+                    if w.title.isEmpty && !o.win.title.isEmpty { w = PreviewWindow(id: w.id, title: o.win.title, at: w.at, cg: w.cg, onScreen: w.onScreen, z: w.z) }
+                }
+                entries[w.id] = Entry(win: w, pid: pid, real: (old?.real ?? false) || w.onScreen)
+                seen.insert(w.id)
+                merged[pid, default: []].append(w)
+            }
+        }
+        var gone = Set<Int>()
+        for (id, e) in entries where !seen.contains(id) {
+            if e.real && rawIDs.contains(id) && livePIDs.contains(e.pid) {
+                // Still listed, just not passing the filters right now: keep it. It can't be said to be on screen.
+                let w = PreviewWindow(id: id, title: e.win.title, at: e.win.at, cg: e.win.cg, onScreen: false, z: e.win.z)
+                entries[id]?.win = w
+                merged[e.pid, default: []].append(w)
+            } else { entries[id] = nil; gone.insert(id) }
+        }
+        for (pid, ws) in merged { merged[pid] = Array(ws.prefix(4)) }
+        return (merged, gone)
+    }
+}
+
 struct PreviewWindow: Identifiable {
     let id: Int          // the window server's window number
     let title: String
     let at: CGRect       // where it sits, in AppKit screen coordinates
     let cg: CGRect       // the same in the Accessibility API's coordinates, to find it again when switching
     let onScreen: Bool
+    var z = 0            // place in the window server's front-to-back order
 }
 
 struct SwitcherStop: Identifiable {
@@ -91,6 +161,7 @@ final class AppSwitcher {
     private var requested = Set<Int>()                    // window numbers already being captured
     private var fullPreview = false
     // macOS can't draw a window that's on another desktop (or minimized), so the picture taken the last time it was on screen is kept.
+    private var book = WindowBook()
     private var cache: [Int: CGImage] = [:]
     private var active = false                // ⌘ is down and a selection is in progress
     private var shown = false
@@ -100,15 +171,17 @@ final class AppSwitcher {
     var enabled: Bool { UserDefaults.standard.bool(forKey: "appSwitcher") }
     var running: Bool { tap != nil }
 
+    private var ticks = 0
     func start() {
         let nc = NSWorkspace.shared.notificationCenter
         nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             if let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app.activationPolicy == .regular, app != .current {
                 self?.list.activated(Int(app.processIdentifier))
             }
+            slog("activated \((n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.localizedName ?? "?")")
             self?.scheduleWarm()
         }
-        nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.scheduleWarm() }
+        nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in slog("desktop changed"); self?.scheduleWarm(after: 0.6) } // let the switch settle: captures during it fail
         list.sync(liveApps().map { Int($0.processIdentifier) })
         if let front = NSWorkspace.shared.frontmostApplication, front.activationPolicy == .regular, front != .current { list.activated(Int(front.processIdentifier)) }
         // macOS switches a tap off if it's ever too slow; and it can't exist before Accessibility is granted. Both heal here.
@@ -118,9 +191,11 @@ final class AppSwitcher {
             else if self.tap == nil { _ = self.install() }
             else if let t = self.tap, !CGEvent.tapIsEnabled(tap: t) { CGEvent.tapEnable(tap: t, enable: true) }
             // What you're looking at changes (a new message, say), so the picture the switcher will show later is retaken now and then.
-            if self.tap != nil, (UserDefaults.standard.string(forKey: "switcherPreview") ?? "thumbnail") != "off", CGPreflightScreenCaptureAccess() { self.warm(frontOnly: true) }
+            if self.tap != nil, (UserDefaults.standard.string(forKey: "switcherPreview") ?? "thumbnail") != "off", CGPreflightScreenCaptureAccess() { self.ticks += 1; if self.ticks % 4 == 0 { self.warm(frontOnly: true) } }
         }
         if enabled { _ = install() }
+        // The pictures live in memory, so after a launch every window on screen is photographed once, ready for when you leave them.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.scheduleWarm() }
     }
 
     // The Settings switch. Turning it on without Accessibility asks for it and leaves the switch off.
@@ -204,23 +279,30 @@ final class AppSwitcher {
 
     // Every window of every app, listed by the window server (cheap, and the same call sees other desktops and minimized windows).
     private func loadWindows() {
-        let table = Self.cgWindows(), apps = list.apps, screens = NSScreen.screens.map(\.frame)
+        let info = Self.windowInfo(), apps = list.apps, screens = NSScreen.screens.map(\.frame)
+        let table = Self.cgWindows(info: info)
+        let live = Set(NSWorkspace.shared.runningApplications.map { Int($0.processIdentifier) })
+        let (merged, gone) = book.update(snapshot: table, rawIDs: Set(info.compactMap { $0[kCGWindowNumber as String] as? Int }), livePIDs: live, screens: screens)
+        for id in gone { cache[id] = nil } // a picture goes only with its window
+        let snap = table.values.reduce(0) { $0 + $1.count }, shown = merged.values.reduce(0) { $0 + $1.count }
+        slog("window list: \(snap) passed the filters, \(shown - snap) more kept (still listed), \(gone.count) gone for good\(gone.isEmpty ? "" : " " + gone.sorted().map { "#\($0)" }.joined(separator: " "))")
+        let real = book.realIDs
         var ordered = [[PreviewWindow]](repeating: [], count: apps.count)
         let lock = NSLock()
         // Each app is asked separately, all at once, so one that's slow to answer costs 0.15 s in total, not 0.15 s each.
         DispatchQueue.concurrentPerform(iterations: apps.count) { i in
-            let r = Self.frontFirst(table[apps[i]] ?? [], pid: apps[i], screens: screens)
+            let r = Self.frontFirst(merged[apps[i]] ?? [], pid: apps[i], screens: screens, known: real)
             lock.lock(); ordered[i] = r; lock.unlock()
         }
         windowTable = [:]
         list.wins = [:]
         for (i, a) in apps.enumerated() { list.wins[a] = ordered[i].map(\.id) }
-        for ws in table.values { for w in ws { windowTable[w.id] = w } }
+        for ws in merged.values { for w in ws { windowTable[w.id] = w } }
     }
 
     // The window server doesn't order windows on other desktops by recency, but the app itself does (its Accessibility window list runs
     // front to back), so an app with several windows is put in that order, matching by title. Untitled ones keep their place at the back.
-    private static func frontFirst(_ ws: [PreviewWindow], pid: Int, screens: [CGRect]) -> [PreviewWindow] {
+    private static func frontFirst(_ ws: [PreviewWindow], pid: Int, screens: [CGRect], known: Set<Int>) -> [PreviewWindow] {
         guard ws.count > 1 || ws.contains(where: { !$0.onScreen }) else { return ws }
         let ax = AXUIElementCreateApplication(pid_t(pid))
         AXUIElementSetMessagingTimeout(ax, 0.15)
@@ -234,7 +316,8 @@ final class AppSwitcher {
             return CGRect(origin: p, size: s)
         }
         // (A full-screen app's window, on its own desktop, isn't in the app's list either, so one as wide as a screen stays.)
-        let ws = ws.filter { w in w.onScreen || screens.contains { abs($0.width - w.cg.width) < 2 } || frames.contains { abs($0.minX - w.cg.minX) < 2 && abs($0.width - w.cg.width) < 2 && abs($0.height - w.cg.height) < 2 } }
+        // (The app's list only covers the current desktop, so a window we've already photographed on screen is real too.)
+        let ws = ws.filter { w in w.onScreen || known.contains(w.id) || screens.contains { abs($0.width - w.cg.width) < 2 } || frames.contains { abs($0.minX - w.cg.minX) < 2 && abs($0.width - w.cg.width) < 2 && abs($0.height - w.cg.height) < 2 } }
         var titles: [String] = axw.map { w in
             var t: CFTypeRef?
             return AXUIElementCopyAttributeValue(w, kAXTitleAttribute as CFString, &t) == .success ? (t as? String ?? "") : ""
@@ -248,12 +331,17 @@ final class AppSwitcher {
     }
 
     // Real windows only: not menu-bar copies, helpers or popovers. One that isn't on screen must have a title (which needs Screen Recording).
-    static func cgWindows(onScreenOnly: Bool = false) -> [Int: [PreviewWindow]] {
-        let info = CGWindowListCopyWindowInfo(onScreenOnly ? [.optionOnScreenOnly, .excludeDesktopElements] : [.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    static func windowInfo(onScreenOnly: Bool = false) -> [[String: Any]] {
+        CGWindowListCopyWindowInfo(onScreenOnly ? [.optionOnScreenOnly, .excludeDesktopElements] : [.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    }
+
+    // These filters only decide whether a window gets in; once in, WindowBook keeps it (see there).
+    static func cgWindows(onScreenOnly: Bool = false, info: [[String: Any]]? = nil) -> [Int: [PreviewWindow]] {
+        let info = info ?? windowInfo(onScreenOnly: onScreenOnly)
         let screens = NSScreen.screens.map(\.frame), mainHeight = screens.first?.height ?? 0
         let me = Int(ProcessInfo.processInfo.processIdentifier)
         var out: [Int: [PreviewWindow]] = [:], seen = Set<String>()
-        for w in info {
+        for (z, w) in info.enumerated() {
             guard (w[kCGWindowLayer as String] as? Int) == 0, let pid = w[kCGWindowOwnerPID as String] as? Int, pid != me,
                   let id = w[kCGWindowNumber as String] as? Int, let bounds = w[kCGWindowBounds as String] as? NSDictionary,
                   let f = CGRect(dictionaryRepresentation: bounds as CFDictionary), f.width > 80, f.height > 60,
@@ -263,7 +351,7 @@ final class AppSwitcher {
             let at = CGRect(x: f.minX, y: mainHeight - f.maxY, width: f.width, height: f.height)
             guard on || !title.isEmpty, screens.contains(where: { $0.intersects(at) }),
                   seen.insert("\(pid)|\(f)|\(title)").inserted, (out[pid]?.count ?? 0) < 4 else { continue }
-            out[pid, default: []].append(PreviewWindow(id: id, title: title, at: at, cg: f, onScreen: on))
+            out[pid, default: []].append(PreviewWindow(id: id, title: title, at: at, cg: f, onScreen: on, z: z))
         }
         return out
     }
@@ -332,6 +420,9 @@ final class AppSwitcher {
         if style != .off, let screen { backdrop?.setFrame(screen.frame, display: true); backdrop?.orderFrontRegardless() }
         panel?.orderFrontRegardless() // never makes Stash the active app, so the app underneath keeps its place
         fullPreview = style == .full
+        slog("show style=\(style.rawValue), \(model.stops.count) stops, cache \(cache.count): " + model.stops.map { st in
+            "\(st.app.localizedName ?? "?")" + (st.window.map { "#\($0.id)\($0.onScreen ? "" : " off-screen")\(cache[$0.id] != nil ? " cached" : "")" } ?? " (no window)")
+        }.joined(separator: ", "))
         if style != .off { loadPreviews() }
     }
 
@@ -392,12 +483,12 @@ final class AppSwitcher {
     // Windows on other desktops can't be photographed, so every time you change app or desktop the windows on screen are photographed
     // after a moment (a debounce), and that picture is what the switcher shows once they're out of sight.
     private var warmWork: DispatchWorkItem?
-    func scheduleWarm() {
+    func scheduleWarm(after delay: Double = 0.2) {
         guard enabled, running, (UserDefaults.standard.string(forKey: "switcherPreview") ?? "thumbnail") != "off", CGPreflightScreenCaptureAccess() else { return }
         warmWork?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.warm() }
         warmWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
     }
 
     private var warming = false
@@ -406,16 +497,19 @@ final class AppSwitcher {
         // The timer's refresh pauses when you've been away from the keyboard for a couple of minutes.
         if frontOnly, CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) > 120 { return }
         let front = NSWorkspace.shared.frontmostApplication.map { Int($0.processIdentifier) }
-        let real = Set(Self.cgWindows(onScreenOnly: true).filter { !frontOnly || $0.key == front }.values.flatMap { $0.map(\.id) })
+        let regular = Set(liveApps().map { Int($0.processIdentifier) }), onScreen = Self.cgWindows(onScreenOnly: true)
+        // Windows under another one aren't photographed (a covered Chromium app would only give an empty frame); apps like the Dock aren't either.
+        let real = Set(onScreen.filter { regular.contains($0.key) && (!frontOnly || $0.key == front) }.values.flatMap { $0.map(\.id) }).subtracting(occludedWindows(onScreen.values.flatMap { $0 }))
         guard !real.isEmpty else { return }
         warming = true
         Task { [weak self] in
             var fresh: [Int: CGImage] = [:]
             if let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) {
                 for sw in content.windows.filter({ real.contains(Int($0.windowID)) }).prefix(24) {
-                    if let img = await Self.grab(sw, scale: min(2, 700 / max(sw.frame.width, sw.frame.height))) { fresh[Int(sw.windowID)] = img }
+                    if let img = await Self.grab(sw, scale: min(2, 700 / max(sw.frame.width, sw.frame.height))), !Self.covered(img) { fresh[Int(sw.windowID)] = img }
                 }
             }
+            slog("warm\(frontOnly ? "(front)" : ""): photographed \(fresh.count) of \(real.count) on-screen windows")
             await MainActor.run { for (id, img) in fresh { self?.cache[id] = img }; self?.warming = false }
         }
     }
@@ -424,13 +518,14 @@ final class AppSwitcher {
     private func loadPreviews() {
         previewTask?.cancel()
         previewTask = Task {
-            guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) else { return }
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) else { slog("loadPreviews: SCShareableContent FAILED"); return }
             var sc: [Int: SCWindow] = [:]
             for w in content.windows { sc[Int(w.windowID)] = w }
             await MainActor.run {
                 guard !Task.isCancelled else { return }
                 self.scWindows = sc
-                self.cache = self.cache.filter { sc[$0.key] != nil } // windows that closed are forgotten
+                let missing = self.model.stops.compactMap(\.window).filter { sc[$0.id] == nil }.map { "#\($0.id)" }
+                slog("loadPreviews: SCK lists \(sc.count) windows; stops it lacks: \(missing.isEmpty ? "none" : missing.joined(separator: " "))")
                 self.captureSelected()
                 // The app you're leaving is photographed whatever the mode, so it has a picture next time it's off screen.
                 if let front = self.list.mru.first { for st in self.model.stops where Int(st.app.processIdentifier) == front { self.capture(st.window) } }
@@ -444,16 +539,32 @@ final class AppSwitcher {
 
     private func capture(_ w: PreviewWindow?) {
         guard let w, !requested.contains(w.id) else { return }
-        requested.insert(w.id)
         let model = model, full = fullPreview
         guard w.onScreen, let sw = scWindows[w.id] else {
-            if let c = cache[w.id] { model.images[w.id] = c }
+            // Not marked as requested when the window list hasn't loaded yet (fast tabbing): loadPreviews asks again once it has.
+            slog("capture #\(w.id): not grabbed (onScreen \(w.onScreen), SCK has it \(scWindows[w.id] != nil)); cache \(cache[w.id] != nil ? "HIT, shown" : "MISS, no picture")")
+            if let c = cache[w.id] { model.images[w.id] = c; if !w.onScreen { requested.insert(w.id) } }
             return
         }
+        requested.insert(w.id)
         // Not tied to the switcher closing: a quick ⌘Tab-and-release still refreshes the picture of the window you left.
         Task { [weak self] in
-            guard let img = await Self.grab(sw, scale: full ? 2 : min(2, 700 / max(sw.frame.width, sw.frame.height))) else { return }
+            guard let img = await Self.grab(sw, scale: full ? 2 : min(2, 700 / max(sw.frame.width, sw.frame.height))) else {
+                slog("capture #\(w.id): grab failed, will retry on next visit")
+                await MainActor.run {
+                    _ = self?.requested.remove(w.id) // failed: let the next visit try again
+                    if self?.scWindows[w.id] != nil, let c = self?.cache[w.id] { model.images[w.id] = c } // meanwhile, the saved picture
+                }
+                return
+            }
             await MainActor.run {
+                // A covered Chromium app (Claude, Dia, Chrome...) stops painting, so the capture is mostly empty: keep the last good
+                // picture instead, or none, which shows the "switch to it once" card rather than a blank one.
+                if Self.covered(img) {
+                    slog("capture #\(w.id): covered/empty, \(self?.cache[w.id] != nil ? "using the saved picture" : "no saved picture")")
+                    if self?.scWindows[w.id] != nil, let c = self?.cache[w.id] { model.images[w.id] = c }
+                    return
+                }
                 if !full { self?.cache[w.id] = img } // full-size ones are for this showing only
                 if self?.scWindows[w.id] != nil { model.images[w.id] = img }
             }
@@ -465,16 +576,28 @@ final class AppSwitcher {
         cfg.width = max(Int(sw.frame.width * k), 1); cfg.height = max(Int(sw.frame.height * k), 1)
         cfg.showsCursor = false
         cfg.ignoreShadowsSingleWindow = true
-        guard let img = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: sw), configuration: cfg), !isBlank(img) else { return nil }
-        return img
+        let who = "\(sw.owningApplication?.applicationName ?? "?")#\(sw.windowID) \(cfg.width)x\(cfg.height)"
+        do {
+            let img = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: sw), configuration: cfg)
+            let t = transparency(img)
+            slog("grab \(who): ok, \(t)/64 see-through (\(Shot(seeThrough: t)))")
+            return Shot(seeThrough: t) == .blank ? nil : img
+        } catch {
+            slog("grab \(who): ERROR \(error.localizedDescription)")
+            return nil
+        }
     }
 
-    // A window that's no longer on screen comes back fully transparent; that mustn't replace a good picture.
-    private static func isBlank(_ img: CGImage) -> Bool {
+    // How many of 64 sample points are see-through. 64 is a window that's no longer on screen: fully transparent, and that mustn't
+    // replace a good picture. (A translucent window is mostly see-through but not blank: it's backed with a solid colour where it's drawn.)
+    // Mostly see-through: a window whose app isn't painting it (covered Chromium apps), not a real picture of it.
+    static func covered(_ img: CGImage) -> Bool { Shot(seeThrough: transparency(img)) != .good }
+
+    private static func transparency(_ img: CGImage) -> Int {
         var px = [UInt8](repeating: 0, count: 8 * 8 * 4)
-        guard let ctx = CGContext(data: &px, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        guard let ctx = CGContext(data: &px, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
         ctx.draw(img, in: CGRect(x: 0, y: 0, width: 8, height: 8))
-        return stride(from: 3, to: px.count, by: 4).allSatisfy { px[$0] < 12 }
+        return stride(from: 3, to: px.count, by: 4).filter { px[$0] < 12 }.count
     }
 
     // Front, un-hidden, un-minimized (the system ⌘Tab won't restore a minimized window; this does).
@@ -631,6 +754,7 @@ struct SwitcherBackdrop: View {
                 (scheme == .dark ? Color.black : Color.white).opacity(0.45)
                 if let w = model.current?.window, let img = model.images[w.id] {
                     Image(decorative: img, scale: 1).resizable()
+                        .background(Color(white: scheme == .dark ? 0.12 : 0.95))
                         .frame(width: w.at.width, height: w.at.height)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .shadow(color: .black.opacity(0.35), radius: 22, y: 8)
@@ -656,7 +780,7 @@ struct SwitcherBackdrop: View {
                     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
                     Group {
                         if let img = model.images[w.id] {
-                            Image(decorative: img, scale: 1).resizable()
+                            Image(decorative: img, scale: 1).resizable().background(Color(white: scheme == .dark ? 0.12 : 0.95))
                         } else {
                             VStack(spacing: 6) {
                                 Image(nsImage: cur.app.icon ?? NSImage()).resizable().scaledToFit().frame(width: 40 * k, height: 40 * k)

@@ -98,6 +98,11 @@ struct SettingsView: View {
                     .onChange(of: appSwitcher) { _, on in
                         AppSwitcher.shared.setEnabled(on)
                         appSwitcher = AppSwitcher.shared.enabled // stays off if Accessibility isn't allowed yet
+                        // The first time it's on, walk through the previews.
+                        if appSwitcher && !UserDefaults.standard.bool(forKey: "switcherTourSeen") {
+                            UserDefaults.standard.set(true, forKey: "switcherTourSeen")
+                            NotificationCenter.default.post(name: .showSwitcherTour, object: nil)
+                        }
                     }
                     .help("Replaces the system ⌘Tab. ⌘Tab / ⌘⇧Tab step through apps, ←/→ move, ⌘Q quits and ⌘H hides the selected app, ⌘Esc cancels. Needs Accessibility.")
                 VStack(alignment: .leading, spacing: 8) {
@@ -107,6 +112,7 @@ struct SettingsView: View {
                 }
                 .disabled(!appSwitcher)
                 .help("Needs Screen Recording; without it the switcher works but shows no previews.")
+                Button("Switcher Tour") { NotificationCenter.default.post(name: .showSwitcherTour, object: nil) }
                 Picker("Switcher tile names", selection: $switcherNames) { Text("When focused").tag("focused"); Text("Always").tag("always") }
                     .pickerStyle(.segmented).disabled(!appSwitcher)
                 Toggle("Check for updates automatically", isOn: $autoUpdate)
