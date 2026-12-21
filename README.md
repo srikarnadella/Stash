@@ -64,6 +64,8 @@ Shortcuts tiles are yours to arrange: right-click → **Customize Tile…** to m
 
 **App Switcher** (off by default): Settings → General → "Use Stash's App Switcher for ⌘Tab" replaces the system ⌘Tab with a Liquid Glass switcher (frosted on older macOS). One icon per app, Finder always first, then most recent first, with Dock badges. ⌘Tab / ⌘⇧Tab step through every window: an app with two windows is two stops, so you never need another key to reach the second one. ←/→ also move, ⌘Q quits and ⌘H hides the selected app, ⌘Esc cancels, and letting go of ⌘ switches (restoring a hidden app or minimized window). "Switcher previews" shows a card for each window of the selected app above the icons, the current one ringed (Thumbnail), or the window full size right where it sits (Full screen); "Switcher tile names" puts a name under every icon. Previews need Screen Recording, the switcher needs Accessibility. macOS can't draw a window on another desktop (full-screen apps are on their own), so those show the last picture Stash took of them, retaken every few seconds while you're on that desktop; until you've been there once, the card says "Switch to it once to preview". The pictures stay in memory and are never saved. There are no tiles grouped by desktop.
 
+The first time you turn the switcher on, a short **Switcher Tour** walks through it; reopen it any time from the menu bar or Settings.
+
 **Finder Quick Actions**: right-click a file in Finder and choose **Quick Actions** (or **Services**) to run a tool on it without opening Stash. Each action shows only for the files it works on, and saves its result next to the original:
 
 | Right-click on | Actions |
