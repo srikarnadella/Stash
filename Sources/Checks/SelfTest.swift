@@ -141,6 +141,7 @@ func runSelfTest() {
     var many = WindowBook() // six Finder windows: the book keeps them all (the switcher trims to four)
     let six = [CGRect(x: 0, y: 0, width: 1000, height: 800)]
     precondition(many.update(snapshot: [1: (1...6).map { PreviewWindow(id: $0, title: "t", at: six[0], cg: six[0], onScreen: true) }], rawIDs: Set(1...6), livePIDs: [1], screens: six).windows[1]?.count == 6)
+    precondition(WindowServer.available) // switching to a window on another desktop needs these; a macOS update could drop them
     // Dock previews: the grid fills from the bottom row up, stays on screen for any Dock edge, and survives the trip from icon to card
     precondition(dockRows(0) == [] && dockRows(1) == [1] && dockRows(2) == [2] && dockRows(3) == [1, 2] && dockRows(4) == [2, 2])
     precondition(dockRows(5) == [2, 3] && dockRows(6) == [3, 3] && dockRows(7) == [3, 4] && dockRows(8) == [4, 4])

@@ -374,9 +374,8 @@ final class AppSwitcher {
         let stop = list.current
         let target = stop.flatMap { app($0.app) }
         let win = stop?.window.flatMap { windowTable[$0] }
-        let siblings = stop.map { (list.wins[$0.app] ?? []).compactMap { windowTable[$0] } } ?? []
         close()
-        if let target { Self.bringToFront(target, window: win, siblings: siblings) }
+        if let target { Self.bringToFront(target, window: win) }
     }
 
     private func cancel() { if active { close() } }
@@ -633,45 +632,67 @@ final class AppSwitcher {
     }
 
     // Front, un-hidden, un-minimized (the system ⌘Tab won't restore a minimized window; this does).
-    static func bringToFront(_ app: NSRunningApplication, window: PreviewWindow? = nil, siblings: [PreviewWindow] = []) {
+    static func bringToFront(_ app: NSRunningApplication, window: PreviewWindow? = nil) {
         if app.isHidden { app.unhide() }
-        app.activate(options: [.activateAllWindows])
-        // macOS can ignore activation from a background app, so also raise the window itself.
         let ax = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(ax, 0.5)
         var v: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(ax, kAXWindowsAttribute as CFString, &v) == .success, let wins = v as? [AXUIElement], !wins.isEmpty else { return }
+        let wins = AXUIElementCopyAttributeValue(ax, kAXWindowsAttribute as CFString, &v) == .success ? v as? [AXUIElement] ?? [] : []
+        // Found by window number: two windows of an app (VS Code's, say) often sit at exactly the same spot.
+        let picked = window.flatMap { want in wins.first { WindowServer.number($0) == want.id } }
+        // The app's list only covers the current desktop. A window that isn't in it goes through the window server, which switches to it.
+        if let want = window, picked == nil, WindowServer.raise(window: want.id, pid: app.processIdentifier) {
+            slog("front #\(want.id): on another desktop")
+            return
+        }
+        app.activate(options: [.activateAllWindows])
+        // macOS can ignore activation from a background app, so also raise the window itself.
         let minimized = { (w: AXUIElement) -> Bool in
             var m: CFTypeRef?
             return AXUIElementCopyAttributeValue(w, kAXMinimizedAttribute as CFString, &m) == .success && (m as? Bool) == true
         }
-        let frame = { (w: AXUIElement) -> CGRect in
-            var p = CGPoint.zero, s = CGSize.zero, x: CFTypeRef?
-            if AXUIElementCopyAttributeValue(w, kAXPositionAttribute as CFString, &x) == .success, let x { AXValueGetValue(x as! AXValue, .cgPoint, &p) }
-            if AXUIElementCopyAttributeValue(w, kAXSizeAttribute as CFString, &x) == .success, let x { AXValueGetValue(x as! AXValue, .cgSize, &s) }
-            return CGRect(origin: p, size: s)
-        }
-        let title = { (w: AXUIElement) -> String in
-            var t: CFTypeRef?
-            return AXUIElementCopyAttributeValue(w, kAXTitleAttribute as CFString, &t) == .success ? (t as? String ?? "") : ""
-        }
-        let same = { (a: CGRect, b: CGRect) in abs(a.minX - b.minX) < 2 && abs(a.minY - b.minY) < 2 && abs(a.width - b.width) < 2 && abs(a.height - b.height) < 2 }
-        // The window you picked, found again by where it is. A second window of an app (VS Code's, say) often opens at exactly the same
-        // spot, so on a tie the title decides, and failing that its place in the stack (both lists run front to back).
-        var picked: AXUIElement?
-        if let want = window {
-            let tied = wins.filter { same(frame($0), want.cg) }
-            if tied.count > 1 {
-                let named = tied.filter { !want.title.isEmpty && title($0) == want.title }
-                if named.count == 1 { picked = named[0] } else {
-                    let k = siblings.filter { same($0.cg, want.cg) }.firstIndex { $0.id == want.id } ?? 0
-                    picked = tied.indices.contains(k) ? tied[k] : tied[0]
-                }
-            } else { picked = tied.first }
-        }
-        let target = picked ?? wins.first { !minimized($0) } ?? wins[0]
+        guard let target = picked ?? wins.first(where: { !minimized($0) }) ?? wins.first else { return }
         if minimized(target) { AXUIElementSetAttributeValue(target, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }
         AXUIElementPerformAction(target, kAXRaiseAction as CFString)
+    }
+}
+
+// The three window server calls macOS has no public version of (the same ones AltTab and yabai use), looked up at run time so a
+// macOS that drops them costs only switching across desktops.
+enum WindowServer {
+    private typealias NumberOf = @convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> Int32
+    private typealias ProcessOf = @convention(c) (pid_t, UnsafeMutablePointer<ProcessSerialNumber>) -> Int32
+    private typealias SetFront = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, UInt32, UInt32) -> Int32
+    private typealias PostEvent = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, UnsafeMutablePointer<UInt8>) -> Int32
+
+    private static func find<T>(_ name: String, _ type: T.Type) -> T? {
+        _ = skyLight
+        return dlsym(UnsafeMutableRawPointer(bitPattern: -2), name).map { unsafeBitCast($0, to: T.self) } // -2: search everything loaded
+    }
+    private static let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
+    private static let numberOf = find("_AXUIElementGetWindow", NumberOf.self)
+    private static let processOf = find("GetProcessForPID", ProcessOf.self)
+    private static let setFront = find("_SLPSSetFrontProcessWithOptions", SetFront.self)
+    private static let postEvent = find("SLPSPostEventRecordTo", PostEvent.self)
+
+    static var available: Bool { numberOf != nil && processOf != nil && setFront != nil && postEvent != nil }
+
+    static func number(_ window: AXUIElement) -> Int? {
+        var id: UInt32 = 0
+        return numberOf?(window, &id) == 0 ? Int(id) : nil
+    }
+
+    // Brings one window of a process to the front, switching desktop if it's on another, and makes it the one that takes typing.
+    static func raise(window: Int, pid: pid_t) -> Bool {
+        var psn = ProcessSerialNumber()
+        guard let processOf, let setFront, let postEvent, processOf(pid, &psn) == 0, setFront(&psn, UInt32(window), 0x200) == 0 else { return false }
+        var event = [UInt8](repeating: 0, count: 0xf8)
+        event[0x04] = 0xf8
+        event[0x3a] = 0x10
+        withUnsafeBytes(of: UInt32(window)) { event.replaceSubrange(0x3c..<0x40, with: $0) }
+        event.replaceSubrange(0x20..<0x30, with: repeatElement(0xff, count: 0x10))
+        for phase: UInt8 in [1, 2] { event[0x08] = phase; _ = postEvent(&psn, &event) }
+        return true
     }
 }
 

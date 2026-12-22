@@ -260,9 +260,9 @@ final class DockPreview {
 
     private func pick(_ i: Int) {
         guard model.stops.indices.contains(i), let w = model.stops[i].window else { return }
-        let app = model.stops[i].app, siblings = model.stops.compactMap(\.window)
+        let app = model.stops[i].app
         close(animated: false)
-        AppSwitcher.bringToFront(app, window: w, siblings: siblings)
+        AppSwitcher.bringToFront(app, window: w)
     }
 
     func close(animated: Bool = true) {
