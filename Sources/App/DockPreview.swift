@@ -135,11 +135,17 @@ final class DockPreview {
             return AXUIElementCopyAttributeValue(hit, a as CFString, &v) == .success ? v : nil
         }
         guard value(kAXSubroleAttribute) as? String == "AXApplicationDockItem", let url = value(kAXURLAttribute) as? URL,
-              let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.standardizedFileURL.path == url.standardizedFileURL.path }) else { return nil }
+              let app = Self.running(url) else { return nil }
         var at = CGPoint.zero, size = CGSize.zero
         if let v = value(kAXPositionAttribute) { AXValueGetValue(v as! AXValue, .cgPoint, &at) }
         if let v = value(kAXSizeAttribute) { AXValueGetValue(v as! AXValue, .cgSize, &size) }
         return (Int(app.processIdentifier), CGRect(x: at.x, y: top - at.y - size.height, width: size.width, height: size.height))
+    }
+
+    // By bundle ID first: the Dock and the running app can name the same app by different paths (Safari does).
+    private static func running(_ url: URL) -> NSRunningApplication? {
+        if let id = Bundle(url: url)?.bundleIdentifier, let a = NSRunningApplication.runningApplications(withBundleIdentifier: id).first { return a }
+        return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL.path == url.standardizedFileURL.path }
     }
 
     // Nothing is open: wait for the pointer to rest on an icon.
@@ -200,7 +206,8 @@ final class DockPreview {
             for w in windows {
                 let img = await AppSwitcher.shared.picture(of: w, in: sc[w.id], full: false)
                 guard let self, self.generation == shown else { return }
-                if let img { self.model.images[w.id] = img }
+                // Full screen style: the pointed-at window has its own, sharper picture coming.
+                if let img, !(self.model.style == .full && self.model.current?.window?.id == w.id) { self.model.images[w.id] = img }
             }
         }
     }
@@ -212,7 +219,10 @@ final class DockPreview {
         let over = card == nil ? dockItem(at: p)?.pid : nil
         let keep = frames.reduce(item) { $0.union($1) }.insetBy(dx: -12, dy: -12)
         switch dockMove(over: over, open: open, inKeep: keep.contains(p)) {
-        case .stay: leftAt = nil; unschedule(); hover(card ?? -1)
+        case .stay:
+            // Crossing the space between two cards keeps the last one, so the full-size picture doesn't flash.
+            let between = frames.dropFirst().reduce(frames[0]) { $0.union($1) }.contains(p)
+            leftAt = nil; unschedule(); hover(card ?? (between ? model.selected : -1))
         case .show(let pid): leftAt = nil; hover(-1); schedule(pid, after: 0.3)
         case .hide:
             unschedule(); hover(-1)
