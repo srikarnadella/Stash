@@ -633,6 +633,7 @@ final class AppSwitcher {
 
     // Front, un-hidden, un-minimized (the system ⌘Tab won't restore a minimized window; this does).
     static func bringToFront(_ app: NSRunningApplication, window: PreviewWindow? = nil) {
+        let began = Date(), took = { Int(Date().timeIntervalSince(began) * 1000) }
         if app.isHidden { app.unhide() }
         let ax = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(ax, 0.5)
@@ -646,7 +647,7 @@ final class AppSwitcher {
         if let want = window, picked == nil {
             let fronted = WindowServer.raise(window: want.id, pid: app.processIdentifier)
             away = WindowServer.element(window: want.id, pid: app.processIdentifier)
-            slog("front #\(want.id): on another desktop, window server \(fronted ? "ok" : "FAILED"), handle \(away != nil ? "found" : "NOT found")")
+            slog("front #\(want.id): on another desktop, window server \(fronted ? "ok" : "FAILED"), handle \(away != nil ? "found" : "NOT found"), \(took()) ms")
         }
         // Activating as well would pull back to this desktop's window of the same app.
         if away == nil { app.activate(options: [.activateAllWindows]) }
@@ -658,6 +659,7 @@ final class AppSwitcher {
         guard let target = picked ?? away ?? wins.first(where: { !minimized($0) }) ?? wins.first else { return }
         if minimized(target) { AXUIElementSetAttributeValue(target, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }
         AXUIElementPerformAction(target, kAXRaiseAction as CFString)
+        slog("front: \(app.localizedName ?? "?") done in \(took()) ms")
     }
 }
 
