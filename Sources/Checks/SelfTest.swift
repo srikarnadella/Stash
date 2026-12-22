@@ -153,6 +153,15 @@ func runSelfTest() {
     let side = CGRect(x: 0, y: 400, width: 64, height: 64), rside = CGRect(x: 1376, y: 400, width: 64, height: 64)
     precondition(dockLayout(aspects: [1.6, 0.7], item: side, screen: vis, edge: .left).allSatisfy { $0.minX >= side.maxX && vis.contains($0) })
     precondition(dockLayout(aspects: [1.6, 0.7], item: rside, screen: vis, edge: .right).allSatisfy { $0.maxX <= rside.minX && vis.contains($0) })
+    precondition(three.allSatisfy { $0.minY >= icon.maxY + 56 }) // clear of the Dock's name label
+    let tile = CGRect(x: 500, y: 0, width: 100, height: 100), grid = CGRect(x: 300, y: 160, width: 500, height: 200)
+    func kept(_ x: CGFloat, _ y: CGFloat) -> Bool { dockKeeps(CGPoint(x: x, y: y), item: tile, cards: grid, edge: .bottom) }
+    precondition(kept(550, 50) && kept(550, 130) && kept(320, 300)) // the icon, the gap above it, a far card
+    precondition(!kept(450, 50) && !kept(650, 50) && !kept(900, 300)) // the neighbouring icons and off to the side drop them
+    let l = CGRect(x: 0, y: 400, width: 100, height: 100), lg = CGRect(x: 160, y: 300, width: 300, height: 300)
+    precondition(dockKeeps(CGPoint(x: 130, y: 450), item: l, cards: lg, edge: .left) && !dockKeeps(CGPoint(x: 50, y: 550), item: l, cards: lg, edge: .left))
+    let r = CGRect(x: 1340, y: 400, width: 100, height: 100), rg = CGRect(x: 980, y: 300, width: 300, height: 300)
+    precondition(dockKeeps(CGPoint(x: 1310, y: 450), item: r, cards: rg, edge: .right) && !dockKeeps(CGPoint(x: 1390, y: 350), item: r, cards: rg, edge: .right))
     precondition(dockMove(over: 5, open: nil, inKeep: false) == .show(5) && dockMove(over: 5, open: 5, inKeep: false) == .stay)
     precondition(dockMove(over: 6, open: 5, inKeep: true) == .show(6) && dockMove(over: nil, open: 5, inKeep: true) == .stay)
     precondition(dockMove(over: nil, open: 5, inKeep: false) == .hide && dockMove(over: nil, open: nil, inKeep: false) == .stay)

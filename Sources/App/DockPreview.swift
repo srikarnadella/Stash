@@ -14,6 +14,7 @@ enum DockEdge { case bottom, left, right }
 // the Dock, shrunk together if they don't fit. `aspects` is each window's width over height.
 func dockLayout(aspects: [CGFloat], item: CGRect, screen: CGRect, edge: DockEdge) -> [CGRect] {
     let height: CGFloat = 180, gap: CGFloat = 14, margin: CGFloat = 8 // height: 150 of picture and 30 of title
+    let lift: CGFloat = edge == .bottom ? 56 : gap      // the Dock's name label sits about 50 pt above a bottom-Dock icon
     let widths = aspects.map { max(120, min(270, 150 * $0)) }
     var rows: [ArraySlice<CGFloat>] = [], at = 0
     for n in dockRows(widths.count) { rows.append(widths[at..<at + n]); at += n }
@@ -22,7 +23,7 @@ func dockLayout(aspects: [CGFloat], item: CGRect, screen: CGRect, edge: DockEdge
     let size = CGSize(width: rows.map(rowWidth).max()!, height: height * CGFloat(rows.count) + gap * CGFloat(rows.count - 1))
     var room = screen.insetBy(dx: margin, dy: margin)
     switch edge {
-    case .bottom: room = CGRect(x: room.minX, y: item.maxY + gap, width: room.width, height: room.maxY - item.maxY - gap)
+    case .bottom: room = CGRect(x: room.minX, y: item.maxY + lift, width: room.width, height: room.maxY - item.maxY - lift)
     case .left: room = CGRect(x: item.maxX + gap, y: room.minY, width: room.maxX - item.maxX - gap, height: room.height)
     case .right: room = CGRect(x: room.minX, y: room.minY, width: item.minX - gap - room.minX, height: room.height)
     }
@@ -38,6 +39,19 @@ func dockLayout(aspects: [CGFloat], item: CGRect, screen: CGRect, edge: DockEdge
             return CGRect(x: left, y: bottom, width: width * k, height: height * k)
         }
     }
+}
+
+// Whether the pointer at `p` keeps the previews up: on the app's icon, or in the space from the icon's inner edge to the far side of
+// the cards. Never the rest of the Dock, so resting on a neighbouring icon doesn't leave them open.
+func dockKeeps(_ p: CGPoint, item: CGRect, cards: CGRect, edge: DockEdge) -> Bool {
+    let area = cards.union(item).insetBy(dx: -12, dy: -12)
+    let inner: CGRect
+    switch edge {
+    case .bottom: inner = CGRect(x: area.minX, y: item.maxY, width: area.width, height: area.maxY - item.maxY)
+    case .left: inner = CGRect(x: item.maxX, y: area.minY, width: area.maxX - item.maxX, height: area.height)
+    case .right: inner = CGRect(x: area.minX, y: area.minY, width: item.minX - area.minX, height: area.height)
+    }
+    return item.contains(p) || inner.contains(p)
 }
 
 // While previews are open: another app's icon swaps to it, the icon, the cards and the space between keep them, anywhere else drops them.
@@ -217,12 +231,11 @@ final class DockPreview {
         let p = NSEvent.mouseLocation
         let card = frames.firstIndex { $0.contains(p) }
         let over = card == nil ? dockItem(at: p)?.pid : nil
-        let keep = frames.reduce(item) { $0.union($1) }.insetBy(dx: -12, dy: -12)
-        switch dockMove(over: over, open: open, inKeep: keep.contains(p)) {
+        let cards = frames.dropFirst().reduce(frames[0]) { $0.union($1) }
+        switch dockMove(over: over, open: open, inKeep: dockKeeps(p, item: item, cards: cards, edge: edge)) {
         case .stay:
             // Crossing the space between two cards keeps the last one, so the full-size picture doesn't flash.
-            let between = frames.dropFirst().reduce(frames[0]) { $0.union($1) }.contains(p)
-            leftAt = nil; unschedule(); hover(card ?? (between ? model.selected : -1))
+            leftAt = nil; unschedule(); hover(card ?? (cards.contains(p) ? model.selected : -1))
         case .show(let pid): leftAt = nil; hover(-1); schedule(pid, after: 0.3)
         case .hide:
             unschedule(); hover(-1)
