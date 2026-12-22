@@ -6,6 +6,9 @@ import Carbon.HIToolbox
 import Vision
 import CryptoKit
 import ServiceManagement
+import AVFoundation
+import EventKit
+import CoreLocation
 import UniformTypeIdentifiers
 import SQLite3
 
@@ -55,11 +58,55 @@ func openAccessibilitySettings() {
 
 // MARK: - Settings window
 
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case general, around, shelf, clipboard, keyboard, permissions
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .around: "Notch, ⌘Tab & Dock"
+        case .shelf: "Shelf"
+        case .clipboard: "Clipboard"
+        case .keyboard: "Keyboard"
+        case .permissions: "Permissions"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .around: "macwindow.on.rectangle"
+        case .shelf: "rectangle.topthird.inset.filled"
+        case .clipboard: "doc.on.clipboard"
+        case .keyboard: "keyboard"
+        case .permissions: "hand.raised"
+        }
+    }
+}
+
+// The ⌘Tab and Dock switches, used by Settings and the Welcome Guide. Without Accessibility they ask for it and stay off.
+func featureSwitch(_ value: Binding<Bool>, dock: Bool) -> Binding<Bool> {
+    Binding(get: { value.wrappedValue }) { on in
+        if dock { DockPreview.shared.setEnabled(on) } else { AppSwitcher.shared.setEnabled(on) }
+        let now = dock ? DockPreview.shared.enabled : AppSwitcher.shared.enabled
+        if now == on { value.wrappedValue = now }
+        else { // refused: show the click, then take it back, or the switch can stay looking on
+            value.wrappedValue = on
+            DispatchQueue.main.async { value.wrappedValue = now }
+        }
+        if !dock && now && UserDefaults.standard.string(forKey: "switcherPreview") != "off" && !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
+    }
+}
+
 struct SettingsView: View {
     @AppStorage("historyLimit") var limit = 500
     @AppStorage("retentionDays") var days = 0
     @AppStorage("spotlightTools") var spotlightTools = true
-    @AppStorage("lightShelf") var light = false
+    @AppStorage("lightShelf") var lightShelf = false
+    @AppStorage("panelStyle") var panelStyle = ""
+    @AppStorage("shelfStyle") var shelfStyle = ""
+    @AppStorage("switcherStyle") var switcherStyle = ""
+    @AppStorage("dockStyle") var dockStyle = ""
+    @AppStorage("windowPictures") var pictures = ""
     @AppStorage("notchPlayer") var notchPlayer = true
     @AppStorage("notchHover") var notchHover = true
     @AppStorage("notchHUD") var notchHUD = true
@@ -68,88 +115,131 @@ struct SettingsView: View {
     @AppStorage("switcherPreview") var switcherPreview = "thumbnail"
     @AppStorage("switcherNames") var switcherNames = "focused"
     @AppStorage("dockPreview") var dockPreview = false
-    @AppStorage("dockPreviewStyle") var dockPreviewStyle = "thumbnail"
     @AppStorage("ignoredApps") var ignored = ""
     @AppStorage("screenshotsOn") var shotsOn = false
     @AppStorage("screenshotFolder") var shotFolder = ""
+    @ObservedObject var snap = WindowSnap.shared
+    @State var page = SettingsPage.general
     @State var loginOn = SMAppService.mainApp.status == .enabled
-    @State var trusted = AXIsProcessTrusted()
     @State var confirmClear = false
+    @State var tick = 0 // permissions change in System Settings; redraw now and then to show it
     var showWelcome: () -> Void = {}
 
     var ignoredList: [String] { ignored.split(separator: "\n").map(String.init) }
+    func style(_ own: String) -> PanelStyle { .from(own: own, shared: panelStyle, lightShelf: lightShelf) }
+    func stylePicker(_ title: String, _ note: String, _ own: Binding<String>) -> some View {
+        Picker(selection: Binding(get: { style(own.wrappedValue) }, set: { own.wrappedValue = $0.rawValue })) {
+            ForEach(PanelStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+        } label: { Text(title); if !note.isEmpty { Text(note) } }
+        .pickerStyle(.segmented)
+    }
 
     var body: some View {
-        Form {
-            Section("General") {
-                Toggle("Launch at login", isOn: $loginOn)
-                    .onChange(of: loginOn) { _, on in
-                        if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
-                        loginOn = SMAppService.mainApp.status == .enabled
-                    }
-                Picker("Shelf style", selection: $light) { Text("Dark").tag(false); Text("Light").tag(true) }.pickerStyle(.segmented)
-                Toggle("Show what's playing around the notch", isOn: $notchPlayer)
-                    .help("Album art and levels beside the notch while Music or Spotify plays.")
-                Toggle("Open the shelf on Glance when you hover the notch", isOn: $notchHover)
-                    .help("Song, next meeting, timers and the file tray, with search and the other tabs. It closes when the pointer leaves, unless you click into it or pin it. Drag files at the notch to park them.")
-                Toggle("Show volume and charging in the notch", isOn: $notchHUD)
-                Toggle("Show tools in Spotlight", isOn: $spotlightTools)
-                    .onChange(of: spotlightTools) { updateSpotlight() }
-                    .help("Search “compress pdf” or “stay awake” with ⌘Space. Only tools are listed — never your clipboard.")
-                Toggle("Use Stash's App Switcher for ⌘Tab", isOn: $appSwitcher)
-                    .onChange(of: appSwitcher) { _, on in
-                        AppSwitcher.shared.setEnabled(on)
-                        appSwitcher = AppSwitcher.shared.enabled // stays off if Accessibility isn't allowed yet
-                        // The first time it's on, walk through the previews.
-                        if appSwitcher && !UserDefaults.standard.bool(forKey: "switcherTourSeen") {
-                            UserDefaults.standard.set(true, forKey: "switcherTourSeen")
-                            NotificationCenter.default.post(name: .showSwitcherTour, object: nil)
-                        }
-                    }
-                    .help("Replaces the system ⌘Tab. ⌘Tab / ⌘⇧Tab step through apps, ←/→ move, ⌘Q quits and ⌘H hides the selected app, ⌘Esc cancels. Needs Accessibility.")
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Switcher previews")
-                    PreviewStylePicker(selection: $switcherPreview)
-                        .onChange(of: switcherPreview) { _, v in if v != "off" && !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() } }
+        HStack(spacing: 0) {
+            List(SettingsPage.allCases, selection: Binding(get: { page }, set: { page = $0 ?? page })) { p in
+                Label(p.title, systemImage: p.symbol).tag(p)
+            }
+            .listStyle(.sidebar)
+            .frame(width: 200)
+            Divider()
+            Form { content }.formStyle(.grouped).id(page)
+        }
+        .frame(width: 760, height: 640)
+        .confirmationDialog("Clear history?", isPresented: $confirmClear) {
+            Button("Clear History", role: .destructive) { Store.shared.clearUnpinned() }
+        } message: { Text("Favorites and collections are kept. You can undo with ⌘Z in the shelf.") }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in tick += 1 }
+    }
+
+    @ViewBuilder var content: some View {
+        switch page {
+        case .general: general
+        case .around: around
+        case .shelf: ShelfOrderSection()
+        case .clipboard: clipboard
+        case .keyboard: keyboard
+        case .permissions: PermissionsSection(tick: tick)
+        }
+    }
+
+    var general: some View {
+        Section {
+            Toggle("Launch at login", isOn: $loginOn)
+                .onChange(of: loginOn) { _, on in
+                    if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
+                    loginOn = SMAppService.mainApp.status == .enabled
                 }
-                .disabled(!appSwitcher)
-                .help("Needs Screen Recording; without it the switcher works but shows no previews.")
-                Button("Switcher Tour") { NotificationCenter.default.post(name: .showSwitcherTour, object: nil) }
-                Picker("Switcher tile names", selection: $switcherNames) { Text("When focused").tag("focused"); Text("Always").tag("always") }
-                    .pickerStyle(.segmented).disabled(!appSwitcher)
-                Toggle("Show window previews when you hover the Dock", isOn: $dockPreview)
-                    .onChange(of: dockPreview) { _, on in
-                        DockPreview.shared.setEnabled(on)
-                        dockPreview = DockPreview.shared.enabled // stays off if Accessibility isn't allowed yet
-                    }
-                    .help("Rest the pointer on an app's Dock icon to see its windows, then click one. Needs Accessibility and Screen Recording.")
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Dock preview style")
-                    PreviewStylePicker(selection: $dockPreviewStyle, dock: true)
-                    if UserDefaults(suiteName: "com.apple.dock")?.bool(forKey: "autohide") == true {
-                        Text("Your Dock hides itself, and previews don't work with that yet.").font(.caption).foregroundStyle(.secondary)
-                    }
+            Toggle("Show tools in Spotlight", isOn: $spotlightTools)
+                .onChange(of: spotlightTools) { updateSpotlight() }
+                .help("Search “compress pdf” or “stay awake” with ⌘Space. Only tools are listed — never your clipboard.")
+            Toggle("Check for updates automatically", isOn: $autoUpdate)
+                .help("Once a day, asks GitHub whether there's a newer Stash. Installing always asks first.")
+            LabeledContent("Welcome Guide") { Button("Show") { showWelcome() } }
+        }
+    }
+
+    // The notch, ⌘Tab and Dock previews: what they share first, then each one's own switches.
+    @ViewBuilder var around: some View {
+        Section {
+            HStack(spacing: 10) {
+                ForEach([(FeatureSketch.Kind.notch, "Notch"), (.switcher, "⌘Tab"), (.dock, "Dock")], id: \.1) { kind, name in
+                    VStack(spacing: 4) { FeatureSketch(kind: kind, style: style(kind == .notch ? shelfStyle : kind == .dock ? dockStyle : switcherStyle)); Text(name).font(.caption).foregroundStyle(.secondary) }
                 }
-                .disabled(!dockPreview)
-                Toggle("Check for updates automatically", isOn: $autoUpdate)
-                    .help("Once a day, asks GitHub whether there's a newer Stash. Installing always asks first.")
-                Button("Show Welcome Guide") { showWelcome() }
             }
-
-            ShelfOrderSection()
-
-            Section {
-                ForEach(Shortcut.allCases.filter(\.global)) { s in LabeledContent(s.title) { ShortcutRecorder(s) } }
-            } header: { Text("Keyboard shortcuts · in any app") } footer: {
-                Text("Click a shortcut, then press the keys you want. These need ⌘, ⌃ or ⌥ so they don't get in the way of typing.").foregroundStyle(.secondary)
+        }
+        Section("⌘Tab and Dock") {
+            Picker(selection: Binding(get: { pictureStyle(stored: pictures.isEmpty ? nil : pictures, legacy: switcherPreview) }, set: { pictures = $0.rawValue })) {
+                Text("Thumbnail").tag(SwitcherPreview.thumbnail); Text("Full screen").tag(SwitcherPreview.full)
+            } label: { Text("Window pictures"); Text("For ⌘Tab and the Dock") }
+            .pickerStyle(.segmented)
+        }
+        Section("Notch") {
+            stylePicker("Style", "The shelf that drops from the notch", $shelfStyle)
+            Toggle("Show what's playing", isOn: $notchPlayer).help("Album art and levels beside the notch while Music or Spotify plays.")
+            Toggle("Open on hover", isOn: $notchHover)
+                .help("Song, next meeting, timers and the file tray. It closes when the pointer leaves, unless you click into it or pin it. Drag files at the notch to park them.")
+            Toggle("Show volume and charging", isOn: $notchHUD)
+        }
+        Section("⌘Tab") {
+            stylePicker("Style", "", $switcherStyle)
+            Toggle(isOn: featureSwitch($appSwitcher, dock: false)) {
+                Text("Use Stash's App Switcher"); Text("⌘Tab steps through every window. ⌘Q quits, ⌘H hides, ⌘Esc cancels.")
             }
-
-            Section {
-                ForEach(Shortcut.allCases.filter { !$0.global }) { s in LabeledContent(s.title) { ShortcutRecorder(s) } }
-            } header: { Text("Keyboard shortcuts · in the shelf") } footer: {
-                Text("Arrows move, Return pastes (⇧ for plain text), Esc closes, 1–9 picks, and ⌘1–9 jumps to a tab. A key without ⌘, ⌃ or ⌥ only works while the search box is empty.").foregroundStyle(.secondary)
+            Toggle("Show window pictures", isOn: Binding(get: { switcherPreview != "off" }, set: { on in
+                if pictures.isEmpty { pictures = windowPictures.rawValue } // keep a Full screen choice through off and on
+                switcherPreview = on ? "thumbnail" : "off"
+                if on && !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
+            })).disabled(!appSwitcher)
+            Picker("Names under icons", selection: $switcherNames) { Text("When focused").tag("focused"); Text("Always").tag("always") }
+                .pickerStyle(.segmented).disabled(!appSwitcher)
+        }
+        Section("Dock") {
+            stylePicker("Style", "", $dockStyle)
+            Toggle(isOn: featureSwitch($dockPreview, dock: true)) {
+                Text("Show window previews on hover")
+                if UserDefaults(suiteName: "com.apple.dock")?.bool(forKey: "autohide") == true { Text("Your Dock hides itself, and previews don't work with that yet.") }
+                else { Text("Rest the pointer on an app's Dock icon, then click a window.") }
             }
+        }
+        Section("Window Snap") {
+            Toggle(isOn: $snap.enabled) { Text("Keyboard shortcuts"); Text("\(Shortcut.windowSnap.label) with an arrow, Return or a letter snaps the front window.") }
+        }
+    }
 
+    @ViewBuilder var keyboard: some View {
+        Section {
+            ForEach(Shortcut.allCases.filter(\.global)) { s in LabeledContent(s.title) { ShortcutRecorder(s) } }
+        } header: { Text("In any app") } footer: {
+            Text("Click a shortcut, then press the keys you want. These need ⌘, ⌃ or ⌥ so they don't get in the way of typing.").foregroundStyle(.secondary)
+        }
+        Section {
+            ForEach(Shortcut.allCases.filter { !$0.global }) { s in LabeledContent(s.title) { ShortcutRecorder(s) } }
+        } header: { Text("In the shelf") } footer: {
+            Text("Arrows move, Return pastes (⇧ for plain text), Esc closes, 1–9 picks, and ⌘1–9 jumps to a tab. A key without ⌘, ⌃ or ⌥ only works while the search box is empty.").foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder var clipboard: some View {
             Section {
                 Picker("Keep up to", selection: $limit) { ForEach([100, 250, 500, 1000, 5000], id: \.self) { Text("\($0) clips").tag($0) } }
                 Picker("Delete clips older than", selection: $days) {
@@ -199,22 +289,33 @@ struct SettingsView: View {
             } header: { Text("Never save clips from") } footer: {
                 Text("Password managers that mark copied secrets are always skipped.").foregroundStyle(.secondary)
             }
+    }
+}
 
-            Section("Permissions") {
-                HStack {
-                    Image(systemName: trusted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(trusted ? .green : .orange)
-                    Text(trusted ? "Auto-paste is on" : "Auto-paste needs Accessibility permission")
-                    Spacer()
-                    if !trusted { Button("Open Settings") { openAccessibilitySettings() } }
-                }
+// Every permission Stash can use, what for, and whether it's on. macOS only lets an app ask about some of them.
+struct PermissionsSection: View {
+    let tick: Int
+    private struct Item { let name: String; let use: String; let on: Bool?; let pane: String }
+    private var items: [Item] {
+        [Item(name: "Accessibility", use: "Paste, ⌘Tab, Dock previews, Window Snap", on: AXIsProcessTrusted(), pane: "Accessibility"),
+         Item(name: "Screen Recording", use: "Window pictures, screenshot and recording tools", on: CGPreflightScreenCaptureAccess(), pane: "ScreenCapture"),
+         Item(name: "Calendar", use: "Your next meeting in the notch", on: EKEventStore.authorizationStatus(for: .event) == .fullAccess, pane: "Calendars"),
+         Item(name: "Camera", use: "Camera Mirror, Screen + Camera", on: AVCaptureDevice.authorizationStatus(for: .video) == .authorized, pane: "Camera"),
+         Item(name: "Microphone", use: "Record Audio, screen recording", on: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, pane: "Microphone"),
+         Item(name: "Location", use: "Wi-Fi name for the Wi-Fi QR Code tool", on: [.authorizedAlways, .authorized].contains(CLLocationManager().authorizationStatus), pane: "LocationServices"),
+         Item(name: "Automation", use: "Music, Spotify, Keynote, Finder", on: nil, pane: "Automation")]
+    }
+    var body: some View {
+        Section {
+            ForEach(items, id: \.name) { item in
+                LabeledContent {
+                    HStack(spacing: 8) {
+                        if let on = item.on { Label(on ? "On" : "Off", systemImage: on ? "checkmark.circle.fill" : "minus.circle").foregroundStyle(on ? .green : .orange) }
+                        Button("Open Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(item.pane)")!) }
+                    }
+                } label: { Text(item.name); Text(item.use) }
             }
-        }
-        .formStyle(.grouped)
-        .frame(width: 480, height: 760)
-        .confirmationDialog("Clear history?", isPresented: $confirmClear) {
-            Button("Clear History", role: .destructive) { Store.shared.clearUnpinned() }
-        } message: { Text("Favorites and collections are kept. You can undo with ⌘Z in the shelf.") }
-        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in trusted = AXIsProcessTrusted() }
+        } footer: { Text("Nothing here is required to copy things. Turn on only what you use.").foregroundStyle(.secondary) }
     }
 }
 
@@ -242,45 +343,3 @@ struct ShelfOrderSection: View {
     }
 }
 
-// Settings → the three ways the switcher can preview a window, each drawn as a tiny screen.
-struct PreviewStylePicker: View {
-    @Binding var selection: String
-    var dock = false // Dock previews have no "No preview": that's the switch above
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            if !dock { card("off", "No preview", "Just the switcher") }
-            card("thumbnail", "Thumbnail", "A small picture of each window, above the \(dock ? "Dock icon" : "switcher")")
-            card("full", "Full screen", "The window shown full size, right where it is")
-        }
-    }
-
-    func card(_ id: String, _ title: String, _ caption: String) -> some View {
-        let on = selection == id
-        return Button { selection = id } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                MiniScreen(kind: id).frame(height: 58)
-                Label(title, systemImage: on ? "largecircle.fill.circle" : "circle").font(.system(size: 11, weight: .semibold)).foregroundStyle(on ? Color.accentColor : .primary)
-                Text(caption).font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary.opacity(0.4)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(on ? Color.accentColor : .clear, lineWidth: 2))
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-struct MiniScreen: View {
-    let kind: String
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(LinearGradient(colors: [.blue.opacity(0.75), .cyan.opacity(0.45)], startPoint: .bottomLeading, endPoint: .topTrailing))
-            if kind == "full" { RoundedRectangle(cornerRadius: 3).fill(.white.opacity(0.92)).frame(width: 62, height: 32).offset(y: -12) }
-            if kind == "thumbnail" { HStack(spacing: 3) { RoundedRectangle(cornerRadius: 2).fill(.white.opacity(0.92)).frame(width: 24, height: 16); RoundedRectangle(cornerRadius: 2).fill(.white.opacity(0.7)).frame(width: 14, height: 16) }.offset(y: -28) }
-            RoundedRectangle(cornerRadius: 5, style: .continuous).fill(.white.opacity(0.45)).frame(width: 58, height: 14)
-                .overlay(HStack(spacing: 4) { ForEach(0..<3, id: \.self) { i in RoundedRectangle(cornerRadius: 2).fill(i == 1 ? Color.blue.opacity(0.9) : .white.opacity(0.9)).frame(width: 9, height: 9) } })
-                .offset(y: -6)
-        }
-    }
-}

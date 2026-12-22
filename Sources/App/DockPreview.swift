@@ -1,4 +1,4 @@
-// Dock window previews: an optional extra (Settings → General, off by default). Rest the pointer on an app's Dock icon and its
+// Dock window previews: an optional extra (Settings → Notch, ⌘Tab & Dock, off by default). Rest the pointer on an app's Dock icon and its
 // windows rise above it as cards; click one to bring it forward. The icon under the pointer is read from the Dock through
 // Accessibility. The window list, pictures, full-size preview and bring-to-front are the App Switcher's (Switcher.swift).
 // ponytail: an auto-hidden Dock slides away when the pointer leaves it for a card; not handled.
@@ -13,8 +13,8 @@ enum DockEdge { case bottom, left, right }
 // Where the cards go (AppKit screen coordinates, window order reading left to right, top row first): centred on the icon, clear of
 // the Dock, shrunk together if they don't fit. `aspects` is each window's width over height.
 func dockLayout(aspects: [CGFloat], item: CGRect, screen: CGRect, edge: DockEdge) -> [CGRect] {
-    let height: CGFloat = 180, gap: CGFloat = 14, margin: CGFloat = 8 // height: 150 of picture and 30 of title
-    let lift: CGFloat = edge == .bottom ? 56 : gap      // the Dock's name label sits about 50 pt above a bottom-Dock icon
+    let height: CGFloat = 180, gap: CGFloat = 14, margin: CGFloat = 20 // height: 150 of picture and 30 of title
+    let lift: CGFloat = edge == .bottom ? 68 : gap + 12 // the panel reaches 12 pt past the cards; the Dock's name label sits about 50 pt above a bottom-Dock icon
     let widths = aspects.map { max(120, min(270, 150 * $0)) }
     var rows: [ArraySlice<CGFloat>] = [], at = 0
     for n in dockRows(widths.count) { rows.append(widths[at..<at + n]); at += n }
@@ -24,8 +24,8 @@ func dockLayout(aspects: [CGFloat], item: CGRect, screen: CGRect, edge: DockEdge
     var room = screen.insetBy(dx: margin, dy: margin)
     switch edge {
     case .bottom: room = CGRect(x: room.minX, y: item.maxY + lift, width: room.width, height: room.maxY - item.maxY - lift)
-    case .left: room = CGRect(x: item.maxX + gap, y: room.minY, width: room.maxX - item.maxX - gap, height: room.height)
-    case .right: room = CGRect(x: room.minX, y: room.minY, width: item.minX - gap - room.minX, height: room.height)
+    case .left: room = CGRect(x: item.maxX + lift, y: room.minY, width: room.maxX - item.maxX - lift, height: room.height)
+    case .right: room = CGRect(x: room.minX, y: room.minY, width: item.minX - lift - room.minX, height: room.height)
     }
     let k = min(1, room.width / size.width, room.height / size.height)
     let w = size.width * k, h = size.height * k
@@ -193,7 +193,8 @@ final class DockPreview {
         open = pid
         model.stops = windows.map { SwitcherStop(app: app, window: $0) }
         model.selected = -1
-        model.style = SwitcherPreview(rawValue: UserDefaults.standard.string(forKey: "dockPreviewStyle") ?? "") ?? .thumbnail
+        model.style = windowPictures
+        model.panel = PanelStyle.of(.dock)
         model.screenFrame = screen.frame
         model.images = Dictionary(windows.compactMap { w in AppSwitcher.shared.saved(w.id).map { (w.id, $0) } }, uniquingKeysWith: { a, _ in a })
         if panel == nil {
@@ -292,8 +293,13 @@ private struct DockCards: View {
 
     var body: some View {
         let note = CGPreflightScreenCaptureAccess() ? "Switch to it once to preview" : "Allow Screen Recording for pictures"
+        let cards = frames.dropFirst().reduce(frames[0]) { $0.union($1) }.insetBy(dx: -12, dy: -12)
         ZStack(alignment: .topLeading) {
             Color.clear
+            Color.clear.frame(width: cards.width, height: cards.height)
+                .stylePanel(model.panel, RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
+                .position(x: cards.midX - area.minX, y: area.maxY - cards.midY)
             ForEach(Array(zip(model.stops, frames).enumerated()), id: \.element.0.id) { i, pair in
                 let (stop, f) = pair
                 card(stop, f, on: i == model.selected, note: note)
@@ -301,6 +307,7 @@ private struct DockCards: View {
                     .onTapGesture { pick(i) }
             }
         }
+        .styleScheme(model.panel)
         .scaleEffect(model.up || still ? 1 : 0.85, anchor: edge == .bottom ? .bottom : edge == .left ? .leading : .trailing)
         .offset(x: model.up || still ? 0 : edge == .left ? -20 : edge == .right ? 20 : 0, y: model.up || still || edge != .bottom ? 0 : 20)
         .opacity(model.up ? 1 : 0)
@@ -309,28 +316,10 @@ private struct DockCards: View {
     }
 
     private func card(_ stop: SwitcherStop, _ f: CGRect, on: Bool, note: String) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous), k = f.height / 180
-        let title = stop.window?.title ?? "", name = title.isEmpty ? stop.app.localizedName ?? "" : title
-        return VStack(spacing: 6 * k) {
-            WindowCard(image: model.images[stop.window?.id ?? 0], icon: stop.app.icon, iconSize: 40 * k, note: note)
-                .frame(width: f.width, height: 150 * k)
-                .clipShape(shape)
-                .overlay(shape.strokeBorder(on ? Color.accentColor : .white.opacity(0.25), lineWidth: on ? 3 : 0.5))
-                .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
-            HStack(spacing: 5) {
-                Image(nsImage: stop.app.icon ?? NSImage()).resizable().frame(width: 14, height: 14)
-                Text(name).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.middle)
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 24 * k)
-            .foregroundStyle(on ? Color.white : .primary)
-            .background(Capsule().fill(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.regularMaterial)))
-            .frame(width: f.width)
-        }
-        .frame(width: f.width, height: f.height)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(name)
-        .accessibilityAddTraits(.isButton)
+        let k = f.height / 180, title = stop.window?.title ?? ""
+        return TitledWindowCard(image: model.images[stop.window?.id ?? 0], icon: stop.app.icon, name: title.isEmpty ? stop.app.localizedName ?? "" : title,
+                                on: on, width: f.width, height: 150 * k, k: k, note: note)
+            .frame(width: f.width, height: f.height)
+            .accessibilityAddTraits(.isButton)
     }
 }

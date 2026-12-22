@@ -12,19 +12,20 @@ import SQLite3
 // MARK: - Onboarding
 
 final class Onboarding: ObservableObject {
-    @Published var step = 0
+    // Remembered, so macOS's "Quit & Reopen" after allowing Screen Recording doesn't start the guide over.
+    @Published var step = 0 { didSet { UserDefaults.standard.set(step, forKey: "guideStep") } }
     @Published var triedShortcut = false
     var finish: () -> Void = {}
 }
 
-struct GlassButton: ButtonStyle {
+struct GuideButton: ButtonStyle {
     var primary: Bool
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 14, weight: .semibold))
-            .padding(.horizontal, 20).frame(height: 38)
-            .foregroundStyle(primary ? Color(red: 0.33, green: 0.2, blue: 0.85) : .white)
-            .background(primary ? Color.white : Color.white.opacity(0.18), in: Capsule())
+            .padding(.horizontal, 20).frame(height: 36)
+            .foregroundStyle(.white)
+            .background(primary ? Color.accentColor : .white.opacity(0.14), in: Capsule())
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
@@ -34,28 +35,37 @@ struct Keycap: View {
     let label: String
     var body: some View {
         Text(label).font(.system(size: 30, weight: .semibold, design: .rounded))
-            .foregroundStyle(Color(red: 0.3, green: 0.2, blue: 0.8))
             .frame(width: 70, height: 70)
-            .background(.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .shadow(color: .black.opacity(0.25), radius: 0, y: 4)
-            .shadow(color: .black.opacity(0.2), radius: 12, y: 8)
+            .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.2)))
     }
 }
 
+// The one walkthrough: the shelf, then the notch, ⌘Tab and the Dock (each with its switch), permissions, and a few choices.
 struct OnboardingView: View {
     @ObservedObject var o: Onboarding
     @State var trusted = AXIsProcessTrusted()
+    @State var screen = CGPreflightScreenCaptureAccess()
     @State var loginOn = SMAppService.mainApp.status == .enabled
-    @State var floating = false
     @State var pulse = false
-    @AppStorage("lightShelf") var light = false
+    @AppStorage("lightShelf") var lightShelf = false
+    @AppStorage("panelStyle") var panelStyle = ""
+    @AppStorage("shelfStyle") var shelfStyle = ""
+    @AppStorage("switcherStyle") var switcherStyle = ""
+    @AppStorage("dockStyle") var dockStyle = ""
+    @AppStorage("notchHover") var notchHover = true
+    @AppStorage("appSwitcher") var appSwitcher = false
+    @AppStorage("dockPreview") var dockPreview = false
     @AppStorage("screenshotsOn") var shotsOn = false
-    let pages = 5
+    let pages = 8
+
+    func style(_ kind: FeatureSketch.Kind) -> PanelStyle {
+        .from(own: kind == .notch ? shelfStyle : kind == .dock ? dockStyle : switcherStyle, shared: panelStyle, lightShelf: lightShelf)
+    }
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(red: 0.33, green: 0.55, blue: 1), Color(red: 0.40, green: 0.25, blue: 0.98), Color(red: 0.55, green: 0.18, blue: 0.85)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Color(red: 0.07, green: 0.07, blue: 0.08)
             VStack(spacing: 0) {
                 ZStack {
                     page
@@ -65,24 +75,27 @@ struct OnboardingView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
                 HStack {
-                    Button("Back") { go(-1) }.buttonStyle(GlassButton(primary: false)).opacity(o.step == 0 ? 0 : 1).disabled(o.step == 0)
+                    Button("Back") { go(-1) }.buttonStyle(GuideButton(primary: false)).opacity(o.step == 0 ? 0 : 1).disabled(o.step == 0)
                     Spacer()
                     HStack(spacing: 7) {
                         ForEach(0..<pages, id: \.self) { i in
-                            Capsule().fill(.white.opacity(i == o.step ? 1 : 0.35)).frame(width: i == o.step ? 22 : 7, height: 7)
+                            Capsule().fill(.white.opacity(i == o.step ? 1 : 0.3)).frame(width: i == o.step ? 22 : 7, height: 7)
                         }
                     }
                     Spacer()
                     Button(o.step == pages - 1 ? "Start Using Stash" : "Continue") { o.step == pages - 1 ? o.finish() : go(1) }
-                        .buttonStyle(GlassButton(primary: true)).keyboardShortcut(.defaultAction)
+                        .buttonStyle(GuideButton(primary: true)).keyboardShortcut(.defaultAction)
                 }
                 .padding(.horizontal, 28).padding(.bottom, 26)
             }
         }
         .foregroundStyle(.white)
-        .frame(width: 640, height: 500)
+        .environment(\.colorScheme, .dark)
+        .frame(width: 640, height: 560)
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: o.step)
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in trusted = AXIsProcessTrusted() }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+            trusted = AXIsProcessTrusted(); screen = CGPreflightScreenCaptureAccess()
+        }
     }
 
     func go(_ d: Int) { o.step = max(0, min(pages - 1, o.step + d)) }
@@ -91,27 +104,43 @@ struct OnboardingView: View {
         switch o.step {
         case 0: welcome
         case 1: shortcut
-        case 2: permission
-        case 3: preferences
+        case 2: permission // before the features: their switches need it
+        case 3: feature(.notch, "The notch", "Hover it for your music, next meeting, timers and a file tray.", "Open on hover", $notchHover)
+        case 4: feature(.switcher, "⌘Tab, window by window", "Hold ⌘ and tap Tab to step through every window. Let go to switch.", "Use Stash's App Switcher", featureSwitch($appSwitcher, dock: false))
+        case 5: feature(.dock, "Peek from the Dock", "Rest the pointer on an app's icon to see its windows, then click one.", "Show window previews on hover", featureSwitch($dockPreview, dock: true))
+        case 6: preferences
         default: tips
         }
     }
 
     func header(_ title: String, _ subtitle: String) -> some View {
         VStack(spacing: 10) {
-            Text(title).font(.system(size: 30, weight: .bold, design: .rounded)).multilineTextAlignment(.center)
-            Text(subtitle).font(.system(size: 15)).foregroundStyle(.white.opacity(0.85)).multilineTextAlignment(.center).frame(maxWidth: 460)
+            Text(title).font(.system(size: 28, weight: .bold)).multilineTextAlignment(.center)
+            Text(subtitle).font(.system(size: 15)).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center).frame(maxWidth: 460)
+        }
+    }
+
+    func switchRow(_ title: String, _ value: Binding<Bool>) -> some View {
+        HStack { Text(title); Spacer(); Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch) }
+            .font(.system(size: 14, weight: .medium)).padding(.horizontal, 16).padding(.vertical, 12)
+    }
+    func box<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        VStack(spacing: 0, content: content).background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous)).frame(width: 420)
+    }
+
+    func feature(_ kind: FeatureSketch.Kind, _ title: String, _ text: String, _ label: String, _ value: Binding<Bool>) -> some View {
+        VStack(spacing: 22) {
+            header(title, text)
+            FeatureSketch(kind: kind, style: style(kind)).frame(width: 380)
+            box { switchRow(label, value) }
         }
     }
 
     var welcome: some View {
         VStack(spacing: 26) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 150, height: 150)
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 140, height: 140)
                 .shadow(color: .black.opacity(0.3), radius: 24, y: 14)
-                .offset(y: floating ? -8 : 6)
-                .animation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true), value: floating)
-                .onAppear { floating = true }
-            header("Welcome to Stash", "Everything you copy, saved and one keystroke away.\nPrivate by design — nothing ever leaves your Mac.")
+            header("Welcome to Stash", "Your clipboard and tools, plus three faster ways around your Mac: the notch, ⌘Tab and the Dock.\nNothing ever leaves your Mac.")
         }
     }
 
@@ -137,82 +166,56 @@ struct OnboardingView: View {
             .padding(.horizontal, 16).frame(height: 36)
             .background(.white.opacity(o.triedShortcut ? 0.25 : 0.12), in: Capsule())
             .animation(.spring(), value: o.triedShortcut)
-            Text("Tip: \(Shortcut.pasteRecent.label)1 … \(Shortcut.pasteRecent.label)9 paste your recent clips without opening anything.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.7))
+            Text("\(Shortcut.pasteRecent.label)1 … \(Shortcut.pasteRecent.label)9 paste your recent clips without opening anything.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.7))
         }
     }
 
     var permission: some View {
-        VStack(spacing: 26) {
-            ZStack {
-                Circle().fill(.white.opacity(0.15)).frame(width: 120, height: 120)
-                Image(systemName: trusted ? "checkmark.shield.fill" : "hand.raised.fill").font(.system(size: 52, weight: .semibold))
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            header("Let Stash paste for you",
-                   "Pick a clip and it lands right where your cursor is. macOS asks you to allow this under Accessibility. Stash uses it only to press ⌘V for you.")
-            if trusted {
-                Label("Auto-paste is on", systemImage: "checkmark.circle.fill").font(.system(size: 15, weight: .semibold))
-                    .padding(.horizontal, 16).frame(height: 36).background(.green.opacity(0.35), in: Capsule())
-                    .transition(.scale.combined(with: .opacity))
-            } else {
-                VStack(spacing: 10) {
-                    Button("Grant Access…") {
-                        AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
-                        openAccessibilitySettings()
-                    }.buttonStyle(GlassButton(primary: true))
-                    Text("Switch on Stash in the list — this page updates by itself.\nYou can skip this: clips are still copied and you press ⌘V yourself.")
-                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
+        VStack(spacing: 24) {
+            header("Two permissions", "Asked once, and shared by everything that needs them. You can skip both.")
+            box {
+                permissionRow("Accessibility", "To paste for you and switch windows", trusted) {
+                    AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+                    openAccessibilitySettings()
                 }
+                Divider()
+                permissionRow("Screen Recording", "To show window pictures. They're never saved.", screen) { CGRequestScreenCaptureAccess() }
             }
+            Text("macOS shows its Screen Recording indicator while Stash takes a picture.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.55))
         }
-        .animation(.spring(), value: trusted)
+    }
+
+    func permissionRow(_ name: String, _ why: String, _ on: Bool, _ allow: @escaping () -> Void) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.system(size: 14, weight: .semibold))
+                Text(why).font(.system(size: 12)).foregroundStyle(.white.opacity(0.65))
+            }
+            Spacer()
+            if on { Label("On", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+            else { Button("Allow…", action: allow).buttonStyle(GuideButton(primary: true)) }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
     }
 
     var preferences: some View {
-        VStack(spacing: 24) {
-            header("Make it yours", "You can change all of this later in Settings.")
-            HStack(spacing: 18) {
-                styleChoice(light: false)
-                styleChoice(light: true)
+        VStack(spacing: 22) {
+            header("Make it yours", "One style for now. Settings can give the notch, ⌘Tab and Dock their own.")
+            FeatureSketch(kind: .switcher, style: style(.switcher)).frame(width: 260)
+            Picker("Panel style", selection: Binding(get: { style(.switcher) }, set: { shelfStyle = $0.rawValue; switcherStyle = $0.rawValue; dockStyle = $0.rawValue })) {
+                ForEach(PanelStyle.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            VStack(spacing: 0) {
-                HStack { Text("Open Stash when you log in"); Spacer(); Toggle("", isOn: $loginOn).labelsHidden() }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 260)
+            box {
+                switchRow("Open Stash when you log in", $loginOn)
                     .onChange(of: loginOn) { _, on in
                         if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
                         loginOn = SMAppService.mainApp.status == .enabled
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 12)
-                Divider().overlay(.white.opacity(0.2))
-                HStack { Text("Also save screenshots saved as files"); Spacer(); Toggle("", isOn: $shotsOn).labelsHidden() }
-                    .padding(.horizontal, 16).padding(.vertical, 12)
+                Divider()
+                switchRow("Also save screenshots saved as files", $shotsOn)
             }
-            .toggleStyle(.switch).tint(.white.opacity(0.9))
-            .font(.system(size: 14, weight: .medium))
-            .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
-            .frame(width: 420)
         }
-    }
-
-    func styleChoice(light l: Bool) -> some View {
-        Button { light = l } label: {
-            VStack(spacing: 8) {
-                ZStack(alignment: .top) {
-                    RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.15)).frame(width: 170, height: 96)
-                    NotchShape(ear: 6, corner: 12).fill(l ? Color(white: 0.96) : .black).frame(width: 130, height: 56)
-                        .overlay(alignment: .top) {
-                            HStack(spacing: 5) {
-                                ForEach(["#FF5A5F", "#2EC4B6", "#FFFFFF"], id: \.self) { c in
-                                    RoundedRectangle(cornerRadius: 4).fill(parseColor(c)!).frame(width: 26, height: 22)
-                                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.black.opacity(0.1)))
-                                }
-                            }.padding(.top, 22)
-                        }
-                }
-                Text(l ? "Light" : "Dark").font(.system(size: 13, weight: .semibold))
-            }
-            .padding(8)
-            .background(RoundedRectangle(cornerRadius: 14).strokeBorder(.white, lineWidth: light == l ? 2.5 : 0))
-        }.buttonStyle(.plain)
     }
 
     var tips: some View {
@@ -222,9 +225,9 @@ struct OnboardingView: View {
                 tip("space", "Space", "Quick Look the selected clip")
                 tip("command", "⌘-click", "Pick several, paste them together")
                 tip("square.stack.3d.down.right", "Queue", "Copy many, ⌘V pastes them in order")
-                tip("line.3.horizontal.decrease", "app:safari today", "Filter right in the search box")
                 tip("cursorarrow.click.2", "Right-click", "Transform text, image & color tools")
-                tip("square.grid.2x2.fill", shortcutsHotkeyLabel, "Your Shortcuts — drag tools in from the main app")
+                tip("square.grid.2x2.fill", shortcutsHotkeyLabel, "Your tools, as tiles")
+                tip("macwindow.on.rectangle", "Other desktops", "A window shows its picture once you've visited it")
             }
             .frame(width: 540)
         }

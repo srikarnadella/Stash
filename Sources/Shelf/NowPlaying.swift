@@ -115,7 +115,7 @@ struct ArtView: View {
     let art: NSImage?
     var body: some View {
         if let art { Image(nsImage: art).resizable().aspectRatio(contentMode: .fill) }
-        else { ZStack { Color.white.opacity(0.08); Image(systemName: "music.note").foregroundStyle(.white.opacity(0.5)) } }
+        else { ZStack { Color.gray.opacity(0.18); Image(systemName: "music.note").foregroundStyle(Color.gray) } } // grey reads on any style
     }
 }
 

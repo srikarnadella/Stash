@@ -198,8 +198,13 @@ struct ToolPicker: View {
 // Popovers get their own window. Without this its glass follows the Mac's appearance while the text follows the
 // shelf's, so a dark shelf over a white page gave white text on light glass.
 struct ShelfScheme: ViewModifier {
-    @AppStorage("lightShelf") var light = false
-    func body(content: Content) -> some View { content.environment(\.colorScheme, light ? .light : .dark).preferredColorScheme(light ? .light : .dark) }
+    @AppStorage("lightShelf") var lightShelf = false
+    @AppStorage("panelStyle") var panelStyle = ""
+    @AppStorage("shelfStyle") var shelfStyle = ""
+    func body(content: Content) -> some View {
+        let scheme: ColorScheme = PanelStyle.from(own: shelfStyle, shared: panelStyle, lightShelf: lightShelf) == .light ? .light : .dark
+        return content.environment(\.colorScheme, scheme).preferredColorScheme(scheme)
+    }
 }
 extension View { func matchesShelf() -> some View { modifier(ShelfScheme()) } }
 

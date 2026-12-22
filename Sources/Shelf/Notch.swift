@@ -385,14 +385,17 @@ struct NotchPanel: View {
             divider
             trayView.frame(maxWidth: .infinity)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(.primary)
         .padding(.horizontal, 30).padding(.top, top + 10).padding(.bottom, 18)
     }
 
-    var divider: some View { Rectangle().fill(.white.opacity(0.1)).frame(width: 1).padding(.vertical, 4) }
+    // The cover's colour; without a cover, the text colour (white would vanish on the Light shelf).
+    var tint: Color { np.art == nil ? .primary : np.tint }
+
+    var divider: some View { Rectangle().fill(.primary.opacity(0.1)).frame(width: 1).padding(.vertical, 4) }
 
     func heading(_ text: String, _ symbol: String) -> some View {
-        Label(text, systemImage: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.45))
+        Label(text, systemImage: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(.primary.opacity(0.45))
     }
 
     @ViewBuilder var media: some View {
@@ -410,17 +413,17 @@ struct NotchPanel: View {
                         .onTapGesture { np.openApp() }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(np.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                        Text(np.artist).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                        Text(np.artist).font(.system(size: 11)).foregroundStyle(.primary.opacity(0.6)).lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    Bars(playing: np.playing, count: 4, color: np.tint, height: 14)
+                    Bars(playing: np.playing, count: 4, color: tint, height: 14)
                 }
                 TimelineView(.periodic(from: .now, by: 1)) { tl in
                     let e = np.elapsed(at: tl.date)
                     VStack(spacing: 3) {
-                        LevelBar(fraction: np.duration > 0 ? e / np.duration : 0, color: np.tint).frame(height: 4)
+                        LevelBar(fraction: np.duration > 0 ? e / np.duration : 0, color: tint).frame(height: 4)
                         HStack { Text(clock(e)); Spacer(); Text("-" + clock(max(np.duration - e, 0))) }
-                            .font(.system(size: 9.5)).monospacedDigit().foregroundStyle(.white.opacity(0.45))
+                            .font(.system(size: 9.5)).monospacedDigit().foregroundStyle(.primary.opacity(0.45))
                     }
                 }
                 HStack(spacing: 30) {
@@ -450,7 +453,7 @@ struct NotchPanel: View {
                 } else if !m.calendarAccess {
                     Button("Show my calendar") { m.requestCalendar() }.buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(Color.accentColor)
                 } else {
-                    Text("Nothing else today").font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.6))
+                    Text("Nothing else today").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.6))
                 }
             }
             VStack(alignment: .leading, spacing: 5) {
@@ -463,14 +466,14 @@ struct NotchPanel: View {
                         }
                         Spacer(minLength: 0)
                         Button { m.cancelTimer() } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 15)) }
-                            .buttonStyle(.plain).foregroundStyle(.white.opacity(0.5)).help("Cancel timer")
+                            .buttonStyle(.plain).foregroundStyle(.primary.opacity(0.5)).help("Cancel timer")
                     }
                 } else {
                     HStack(spacing: 5) {
                         ForEach([5, 15], id: \.self) { n in
                             Button { m.startTimer(minutes: Double(n)) } label: {
                                 Text("\(n)m").font(.system(size: 11, weight: .semibold)).frame(width: 38, height: 22)
-                                    .background(.white.opacity(0.12), in: Capsule())
+                                    .background(.primary.opacity(0.12), in: Capsule())
                             }.buttonStyle(.plain)
                         }
                         Button { m.startPomodoro() } label: {
@@ -495,22 +498,22 @@ struct NotchPanel: View {
                     Button { m.tray = [] } label: { Image(systemName: "xmark.circle") }.buttonStyle(.plain).help("Empty the tray (files stay where they are)")
                 }
             }
-            .font(.system(size: 12)).foregroundStyle(.white.opacity(0.7))
+            .font(.system(size: 12)).foregroundStyle(.primary.opacity(0.7))
             if m.tray.isEmpty {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
-                    .foregroundStyle(.white.opacity(m.dropTargeted ? 0.8 : 0.22))
+                    .foregroundStyle(.primary.opacity(m.dropTargeted ? 0.8 : 0.22))
                     .overlay {
                         VStack(spacing: 4) {
                             Image(systemName: "tray.and.arrow.down").font(.system(size: 18))
                             Text("Drop files, or double-click").font(.system(size: 11))
-                        }.foregroundStyle(.white.opacity(0.5))
+                        }.foregroundStyle(.primary.opacity(0.5))
                     }
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) { ForEach(m.tray, id: \.self) { TrayItem(url: $0) } }
                 }
-                .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(m.dropTargeted ? 0.1 : 0)))
+                .background(RoundedRectangle(cornerRadius: 12).fill(.primary.opacity(m.dropTargeted ? 0.1 : 0)))
             }
         }
         // Double-clicking a file opens it; double-clicking anywhere else in the tray adds files.
@@ -554,7 +557,7 @@ struct LevelBar: View {
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.18))
+                Capsule().fill(.primary.opacity(0.18))
                 Capsule().fill(color).frame(width: max(g.size.height, g.size.width * min(max(fraction, 0), 1)))
             }
         }

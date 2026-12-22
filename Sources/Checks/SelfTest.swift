@@ -144,6 +144,13 @@ func runSelfTest() {
     precondition(WindowServer.available) // switching to a window on another desktop needs these; a macOS update could drop them
     // The handle for a window on another desktop: process, zero, "coco", element number
     precondition([UInt8](WindowServer.token(pid: 0x0102, element: 0x2A)) == [2, 1, 0, 0, 0, 0, 0, 0, 0x6f, 0x63, 0x6f, 0x63, 0x2A, 0, 0, 0, 0, 0, 0, 0])
+    precondition(PanelStyle.from(own: "junk", shared: nil, lightShelf: true) == .light)
+    // Each of shelf, ⌘Tab and Dock can have its own style; unset ("" from @AppStorage) follows the earlier single choice
+    precondition(PanelStyle.from(own: "black", shared: "glass", lightShelf: false) == .black && PanelStyle.from(own: "", shared: "glass", lightShelf: false) == .glass)
+    precondition(PanelStyle.from(own: nil, shared: nil, lightShelf: true) == .light && PanelStyle.from(own: "", shared: "", lightShelf: false) == .black)
+    // One window picture style: a choice made before carries over; "off" only ever hides ⌘Tab's
+    precondition(pictureStyle(stored: nil, legacy: "full") == .full && pictureStyle(stored: nil, legacy: "off") == .thumbnail && pictureStyle(stored: "thumbnail", legacy: "full") == .thumbnail)
+    precondition(switcherPictures(preview: "off", style: .full) == .off && switcherPictures(preview: nil, style: .full) == .full && switcherPictures(preview: "full", style: .thumbnail) == .thumbnail)
     // Dock previews: the grid fills from the bottom row up, stays on screen for any Dock edge, and survives the trip from icon to card
     precondition(dockRows(0) == [] && dockRows(1) == [1] && dockRows(2) == [2] && dockRows(3) == [1, 2] && dockRows(4) == [2, 2])
     precondition(dockRows(5) == [2, 3] && dockRows(6) == [3, 3] && dockRows(7) == [3, 4] && dockRows(8) == [4, 4])
@@ -156,6 +163,9 @@ func runSelfTest() {
     let side = CGRect(x: 0, y: 400, width: 64, height: 64), rside = CGRect(x: 1376, y: 400, width: 64, height: 64)
     precondition(dockLayout(aspects: [1.6, 0.7], item: side, screen: vis, edge: .left).allSatisfy { $0.minX >= side.maxX && vis.contains($0) })
     precondition(dockLayout(aspects: [1.6, 0.7], item: rside, screen: vis, edge: .right).allSatisfy { $0.maxX <= rside.minX && vis.contains($0) })
+    // the panel reaches 12 pt past the cards, and must still leave the side Dock's icons clear
+    precondition(dockLayout(aspects: [1.6], item: side, screen: vis, edge: .left)[0].minX - 12 >= side.maxX + 14)
+    precondition(dockLayout(aspects: [1.6], item: rside, screen: vis, edge: .right)[0].maxX + 12 <= rside.minX - 14)
     precondition(three.allSatisfy { $0.minY >= icon.maxY + 56 }) // clear of the Dock's name label
     let tile = CGRect(x: 500, y: 0, width: 100, height: 100), grid = CGRect(x: 300, y: 160, width: 500, height: 200)
     func kept(_ x: CGFloat, _ y: CGFloat) -> Bool { dockKeeps(CGPoint(x: x, y: y), item: tile, cards: grid, edge: .bottom) }

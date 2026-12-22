@@ -17,6 +17,18 @@ let lightInk = Ink(fg: .black, bg: Color(white: 0.96), card: .white, light: true
 private struct InkKey: EnvironmentKey { static let defaultValue = darkInk }
 extension EnvironmentValues { var ink: Ink { get { self[InkKey.self] } set { self[InkKey.self] = newValue } } }
 
+// Black and Light are solid; Glass is darkened so the shelf's white text reads over any window. The dark is its own
+// layer: as a glass tint, macOS draws it lighter until the shelf has keyboard focus, so it darkened on every click.
+struct ShelfBackground: View {
+    let style: PanelStyle
+    let color: Color
+    var body: some View {
+        if style != .glass { NotchShape().fill(color) }
+        else if #available(macOS 26.0, *) { ZStack { Color.clear.glassEffect(.regular, in: NotchShape()); NotchShape().fill(.black.opacity(0.45)) } }
+        else { SwitcherMaterial().overlay(Color.black.opacity(0.45)).clipShape(NotchShape()).environment(\.colorScheme, .dark) }
+    }
+}
+
 // MARK: - Shelf UI (notch shelf, pill filters, horizontal cards)
 
 let shelfSize = CGSize(width: 820, height: 232)
@@ -416,11 +428,14 @@ struct PickerView: View {
     @ObservedObject var notch = NotchModel.shared
     @AppStorage("shelfOrder") var shelfOrder = ""
     @ObservedObject var apps = InstalledApps.shared // the ↩ hint names the selected app once the list has loaded
-    @AppStorage("lightShelf") var light = false
+    @AppStorage("lightShelf") var lightShelf = false
+    @AppStorage("panelStyle") var panelStyle = ""
+    @AppStorage("shelfStyle") var shelfStyle = ""
+    var style: PanelStyle { .from(own: shelfStyle, shared: panelStyle, lightShelf: lightShelf) }
     @FocusState var focused: Bool
     @FocusState var nameFocused: Bool
 
-    var ink: Ink { light ? lightInk : darkInk }
+    var ink: Ink { style == .light ? lightInk : darkInk }
     func count(_ k: Kind) -> Int { store.clips.lazy.filter { $0.kind == k }.count }
 
     var body: some View {
@@ -433,13 +448,11 @@ struct PickerView: View {
             } else if m.mode == .glance && !m.query.isEmpty {
                 glanceApps
             } else if m.mode == .glance {
-                // The notch panel, on a dark card so it reads on the light shelf too. Files dropped here go in the tray.
+                // The notch panel, on a faint card in the shelf's own style. Files dropped here go in the tray.
                 NotchPanel(top: -6)
                     .frame(maxWidth: .infinity).frame(height: 112 + glanceExtra)
-                    .background(.black, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.08)))
+                    .background(ink.fg.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .onDrop(of: [.fileURL], isTargeted: $notch.dropTargeted) { notch.addFiles($0); return true }
-                    .environment(\.colorScheme, .dark)
                     .onAppear { notch.loadNextEvent() }
             } else if items.isEmpty {
                 Text(emptyText).font(.system(size: 13)).foregroundStyle(ink.fg.opacity(0.4))
@@ -451,12 +464,12 @@ struct PickerView: View {
         }
         .padding(.horizontal, 18 + 14).padding(.top, 14).padding(.bottom, 16)
         .frame(width: shelfSize.width, height: m.shelfHeight, alignment: .top)
-        .background(ink.bg, in: NotchShape())
+        .background { ShelfBackground(style: style, color: ink.bg) }
         .scaleEffect(x: m.shown ? 1 : 0.6, y: m.shown ? 1 : 0.1, anchor: .top)
         .opacity(m.shown ? 1 : 0)
         .animation(.spring(response: 0.32, dampingFraction: 0.82), value: m.shown)
         .environment(\.ink, ink)
-        .environment(\.colorScheme, light ? .light : .dark)
+        .environment(\.colorScheme, style == .light ? .light : .dark)
         .onChange(of: m.shown) { _, s in if s { focused = true } }
         .onChange(of: m.naming) { _, n in if n != nil { nameFocused = true } else { focused = true } }
         .onAppear { focused = true }

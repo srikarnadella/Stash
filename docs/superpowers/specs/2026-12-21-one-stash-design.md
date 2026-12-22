@@ -19,7 +19,8 @@ No windows inside the notch.
 - One hub in the notch: rejected, windows belong only in ⌘Tab and on Dock hover.
 
 ## Panel style and pictures
-- One setting, `panelStyle` = black | light | glass, for the shelf, ⌘Tab and Dock previews. Carries over `lightShelf` (true → light).
+- black | light | glass, chosen separately for the shelf (`shelfStyle`), ⌘Tab (`switcherStyle`) and Dock previews (`dockStyle`).
+  Unset falls back to the earlier shared `panelStyle`, then `lightShelf`. The guide's picker sets all three.
 - Default black, so ⌘Tab changes from glass to black until the user picks Glass. The strip beside the physical notch stays black.
 - Glass: Liquid Glass on macOS 26, frosted material before that (as ⌘Tab does now).
 - One "window pictures" setting, Thumbnail | Full screen, for ⌘Tab and Dock. `switcherPreview` keeps its values
@@ -40,8 +41,9 @@ No windows inside the notch.
   what uses each, on or off where macOS lets an app ask, and a button to the right System Settings pane.
 
 ## Welcome Guide
-Welcome · try the shelf shortcut · notch (hover switch) · ⌘Tab (switch) · Dock (switch) ·
-permissions (Accessibility, Screen Recording) · style, login, screenshots · tips.
+Welcome · try the shelf shortcut · permissions (Accessibility, Screen Recording; first, since the switches need them) ·
+notch (hover switch) · ⌘Tab (switch) · Dock (switch) · style, login, screenshots · tips. It resumes on the same
+page if macOS restarts Stash after Screen Recording is allowed.
 Switches go through the same setEnabled calls as Settings. ⌘Tab and Dock stay off unless switched on.
 Turning either on no longer opens a separate tour. People already set up don't see the guide again by itself;
 it stays in the menu and Settings.

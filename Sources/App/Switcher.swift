@@ -1,7 +1,7 @@
-// App Switcher: an optional replacement for ⌘Tab (Settings → General). Off by default because it takes over a system shortcut.
+// App Switcher: an optional replacement for ⌘Tab (Settings → Notch, ⌘Tab & Dock). Off by default because it takes over a system shortcut.
 // ⌘Tab / ⌘⇧Tab step through your windows, apps in most-recent order with Finder first, so an app with two windows is two stops;
 // ←/→ also move; ⌘Q quits and ⌘H hides the selected app; ⌘Esc cancels; letting go of ⌘ switches. Needs Accessibility.
-// Previews (Settings → Switcher previews): a picture of the selected window, other desktops included. They need Screen Recording;
+// Previews (Settings → Notch, ⌘Tab & Dock): a picture of the selected window, other desktops included. They need Screen Recording;
 // without it the switcher still works, just without previews.
 // ponytail: no tiles grouped by desktop or desktop thumbnails (macOS has no public API to list desktops); at most 4 windows per app.
 // Dock window previews (DockPreview.swift) share the window list, the picture cache and the capture here.
@@ -140,6 +140,7 @@ final class SwitcherModel: ObservableObject {
     @Published var tileFrame = CGRect.zero                 // the switcher panel
     @Published var screenFrame = CGRect.zero
     @Published var up = false                              // Dock previews: the cards have risen
+    @Published var panel = PanelStyle.black
 
     var current: SwitcherStop? { stops.indices.contains(selected) ? stops[selected] : nil }
     // One icon per app (its first stop), however many windows it has; `index` is that stop's place in `stops`.
@@ -421,7 +422,8 @@ final class AppSwitcher {
             backdrop?.ignoresMouseEvents = true
             backdrop?.contentView = NSHostingView(rootView: SwitcherBackdrop(model: model))
         }
-        var style = SwitcherPreview(rawValue: UserDefaults.standard.string(forKey: "switcherPreview") ?? "") ?? .thumbnail
+        var style = switcherPictures(preview: UserDefaults.standard.string(forKey: "switcherPreview"), style: windowPictures)
+        model.panel = PanelStyle.of(.switcher)
         if style != .off && !CGPreflightScreenCaptureAccess() { style = .off }
         model.style = style
         model.names = UserDefaults.standard.string(forKey: "switcherNames") == "always"
@@ -763,8 +765,8 @@ struct SwitcherView: View {
                     let a = row.stop.app, i = r, sel = model.selectedRow
                     ZStack {
                         RoundedRectangle(cornerRadius: tile * 0.2, style: .continuous)
-                            .fill(.white.opacity(i == sel ? 0.24 : 0))
-                            .overlay(RoundedRectangle(cornerRadius: tile * 0.2, style: .continuous).strokeBorder(.white.opacity(i == sel ? 0.4 : 0), lineWidth: 1.5))
+                            .fill(.primary.opacity(i == sel ? 0.18 : 0))
+                            .overlay(RoundedRectangle(cornerRadius: tile * 0.2, style: .continuous).strokeBorder(.primary.opacity(i == sel ? 0.3 : 0), lineWidth: 1.5))
                             .frame(width: hi, height: hi)
                         Image(nsImage: a.icon ?? NSImage()).resizable().scaledToFit().frame(width: icon * 1.24, height: icon * 1.24)
                             .opacity(a.isHidden ? 0.45 : 1)
@@ -797,7 +799,8 @@ struct SwitcherView: View {
         }
         .padding(.horizontal, Self.sidePad)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .glassPanel(min(50, (Self.topPad(tile) + hi + Self.labelH) / 2))
+        .stylePanel(model.panel, RoundedRectangle(cornerRadius: min(50, (Self.topPad(tile) + hi + Self.labelH) / 2), style: .continuous))
+        .styleScheme(model.panel)
     }
 }
 
@@ -853,21 +856,21 @@ struct SwitcherBackdrop: View {
     @ViewBuilder func card(_ sf: CGRect) -> some View {
         if let cur = model.current, cur.window != nil {
             let ws = model.selectedWindows
-            let gap: CGFloat = 12, maxH: CGFloat = 170
-            let widths = ws.map { w -> CGFloat in model.images[w.id].map { maxH * CGFloat($0.width) / CGFloat(max($0.height, 1)) } ?? 190 }
-            let k = min(1, (sf.width * 0.9) / max(widths.reduce(0, +) + gap * CGFloat(ws.count - 1), 1)) // shrink together to fit the screen
-            let h = maxH * k
+            let gap: CGFloat = 12, pad: CGFloat = 12, maxH: CGFloat = 170
+            let widths = ws.map { w -> CGFloat in max(110, model.images[w.id].map { maxH * CGFloat($0.width) / CGFloat(max($0.height, 1)) } ?? 190) }
+            let k = min(1, (sf.width * 0.9 - 2 * pad) / max(widths.reduce(0, +) + gap * CGFloat(ws.count - 1), 1)) // shrink together to fit the screen
+            let panelHeight = (maxH + 30) * k + 2 * pad
             HStack(spacing: gap * k) {
                 ForEach(Array(ws.enumerated()), id: \.element.id) { i, w in
-                    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    WindowCard(image: model.images[w.id], icon: cur.app.icon, iconSize: 40 * k)
-                    .frame(width: widths[i] * k, height: h)
-                    .clipShape(shape)
-                    .overlay(shape.strokeBorder(w.id == cur.window?.id ? Color.accentColor : .white.opacity(0.25), lineWidth: w.id == cur.window?.id ? 3 : 0.5))
-                    .shadow(color: .black.opacity(0.35), radius: 14, y: 5)
+                    TitledWindowCard(image: model.images[w.id], icon: cur.app.icon, name: w.title.isEmpty ? cur.app.localizedName ?? "" : w.title,
+                                     on: w.id == cur.window?.id, width: widths[i] * k, height: maxH * k, k: k)
                 }
             }
-            .position(x: model.tileFrame.midX - sf.minX, y: sf.maxY - (model.tileFrame.maxY + 18) - h / 2)
+            .padding(pad)
+            // The shadow is the panel's alone; on the whole stack every card and title would cast one.
+            .background { Color.clear.stylePanel(model.panel, RoundedRectangle(cornerRadius: 22, style: .continuous)).shadow(color: .black.opacity(0.3), radius: 14, y: 5) }
+            .styleScheme(model.panel)
+            .position(x: model.tileFrame.midX - sf.minX, y: sf.maxY - (model.tileFrame.maxY + 10) - panelHeight / 2)
         }
     }
 }
