@@ -640,24 +640,28 @@ final class AppSwitcher {
         let wins = AXUIElementCopyAttributeValue(ax, kAXWindowsAttribute as CFString, &v) == .success ? v as? [AXUIElement] ?? [] : []
         // Found by window number: two windows of an app (VS Code's, say) often sit at exactly the same spot.
         let picked = window.flatMap { want in wins.first { WindowServer.number($0) == want.id } }
-        // The app's list only covers the current desktop. A window that isn't in it goes through the window server, which switches to it.
-        if let want = window, picked == nil, WindowServer.raise(window: want.id, pid: app.processIdentifier) {
-            slog("front #\(want.id): on another desktop")
-            return
+        // The app's list only covers the current desktop. A window that isn't in it is fronted by the window server, then raised through a
+        // handle of its own: the first alone changes nothing when the app is already in front, and macOS only switches desktop on the raise.
+        var away: AXUIElement?
+        if let want = window, picked == nil {
+            let fronted = WindowServer.raise(window: want.id, pid: app.processIdentifier)
+            away = WindowServer.element(window: want.id, pid: app.processIdentifier)
+            slog("front #\(want.id): on another desktop, window server \(fronted ? "ok" : "FAILED"), handle \(away != nil ? "found" : "NOT found")")
         }
-        app.activate(options: [.activateAllWindows])
+        // Activating as well would pull back to this desktop's window of the same app.
+        if away == nil { app.activate(options: [.activateAllWindows]) }
         // macOS can ignore activation from a background app, so also raise the window itself.
         let minimized = { (w: AXUIElement) -> Bool in
             var m: CFTypeRef?
             return AXUIElementCopyAttributeValue(w, kAXMinimizedAttribute as CFString, &m) == .success && (m as? Bool) == true
         }
-        guard let target = picked ?? wins.first(where: { !minimized($0) }) ?? wins.first else { return }
+        guard let target = picked ?? away ?? wins.first(where: { !minimized($0) }) ?? wins.first else { return }
         if minimized(target) { AXUIElementSetAttributeValue(target, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }
         AXUIElementPerformAction(target, kAXRaiseAction as CFString)
     }
 }
 
-// The three window server calls macOS has no public version of (the same ones AltTab and yabai use), looked up at run time so a
+// The window server calls macOS has no public version of (the same ones AltTab and yabai use), looked up at run time so a
 // macOS that drops them costs only switching across desktops.
 enum WindowServer {
     private typealias NumberOf = @convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> Int32
@@ -675,7 +679,30 @@ enum WindowServer {
     private static let setFront = find("_SLPSSetFrontProcessWithOptions", SetFront.self)
     private static let postEvent = find("SLPSPostEventRecordTo", PostEvent.self)
 
-    static var available: Bool { numberOf != nil && processOf != nil && setFront != nil && postEvent != nil }
+    private typealias FromToken = @convention(c) (CFData) -> Unmanaged<AXUIElement>?
+    private static let fromToken = find("_AXUIElementCreateWithRemoteToken", FromToken.self)
+
+    static var available: Bool { numberOf != nil && processOf != nil && setFront != nil && postEvent != nil && fromToken != nil }
+
+    static func token(pid: pid_t, element: UInt64) -> Data {
+        var d = Data()
+        for part in [withUnsafeBytes(of: pid) { Data($0) }, withUnsafeBytes(of: Int32(0)) { Data($0) }, withUnsafeBytes(of: Int32(0x636f636f)) { Data($0) }, withUnsafeBytes(of: element) { Data($0) }] { d.append(part) }
+        return d
+    }
+
+    // The Accessibility handle of a window on any desktop. There's no list of them, so element numbers are tried in turn (they're
+    // small; this app's windows were in the 40s), giving up after a quarter of a second.
+    static func element(window: Int, pid: pid_t) -> AXUIElement? {
+        guard let fromToken else { return nil }
+        let start = Date()
+        for n in UInt64(0)..<20_000 {
+            if n % 100 == 0 && Date().timeIntervalSince(start) > 0.25 { return nil }
+            guard let e = fromToken(token(pid: pid, element: n) as CFData)?.takeRetainedValue(), number(e) == window else { continue }
+            var role: CFTypeRef? // a window's buttons report its number too, so it must be the window itself
+            if AXUIElementCopyAttributeValue(e, kAXRoleAttribute as CFString, &role) == .success, role as? String == kAXWindowRole { return e }
+        }
+        return nil
+    }
 
     static func number(_ window: AXUIElement) -> Int? {
         var id: UInt32 = 0
