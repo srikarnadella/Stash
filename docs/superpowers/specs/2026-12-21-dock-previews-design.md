@@ -18,7 +18,7 @@ Reference: https://x.com/iamdavidoti/status/2134979751576023158
 ## Constraints and limits
 - Reuse the switcher: window list and book, picture cache, capture, panels, bring-to-front. The switcher's behavior does not change.
 - Minimized or other-desktop windows show the last picture taken, else "Switch to it once to preview".
-- Raising a window on another desktop may only bring the app forward (to be tested).
+- A window on another desktop is raised through its own Accessibility handle (private API), which switches desktop.
 - Auto-hidden Dock is not supported in the first version; Settings says so.
 - Magnification must work.
 
