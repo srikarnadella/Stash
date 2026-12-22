@@ -66,6 +66,8 @@ Shortcuts tiles are yours to arrange: right-click → **Customize Tile…** to m
 
 The first time you turn the switcher on, a short **Switcher Tour** walks through it; reopen it any time from the menu bar or Settings.
 
+**Dock window previews** (off by default): Settings → General → "Show window previews when you hover the Dock". Rest the pointer on a running app's Dock icon and its windows (up to 8) rise above it with their titles; click one to bring it forward. "Dock preview style" picks Thumbnail, or Full screen, which also shows the window you're pointing at full size where it sits. It needs Accessibility and Screen Recording. A window that's minimized or on another desktop shows the last picture Stash took of it. It doesn't work with an auto-hidden Dock yet.
+
 **Finder Quick Actions**: right-click a file in Finder and choose **Quick Actions** (or **Services**) to run a tool on it without opening Stash. Each action shows only for the files it works on, and saves its result next to the original:
 
 | Right-click on | Actions |

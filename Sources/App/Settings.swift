@@ -67,6 +67,8 @@ struct SettingsView: View {
     @AppStorage("appSwitcher") var appSwitcher = false
     @AppStorage("switcherPreview") var switcherPreview = "thumbnail"
     @AppStorage("switcherNames") var switcherNames = "focused"
+    @AppStorage("dockPreview") var dockPreview = false
+    @AppStorage("dockPreviewStyle") var dockPreviewStyle = "thumbnail"
     @AppStorage("ignoredApps") var ignored = ""
     @AppStorage("screenshotsOn") var shotsOn = false
     @AppStorage("screenshotFolder") var shotFolder = ""
@@ -115,6 +117,20 @@ struct SettingsView: View {
                 Button("Switcher Tour") { NotificationCenter.default.post(name: .showSwitcherTour, object: nil) }
                 Picker("Switcher tile names", selection: $switcherNames) { Text("When focused").tag("focused"); Text("Always").tag("always") }
                     .pickerStyle(.segmented).disabled(!appSwitcher)
+                Toggle("Show window previews when you hover the Dock", isOn: $dockPreview)
+                    .onChange(of: dockPreview) { _, on in
+                        DockPreview.shared.setEnabled(on)
+                        dockPreview = DockPreview.shared.enabled // stays off if Accessibility isn't allowed yet
+                    }
+                    .help("Rest the pointer on an app's Dock icon to see its windows, then click one. Needs Accessibility and Screen Recording.")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Dock preview style")
+                    PreviewStylePicker(selection: $dockPreviewStyle, dock: true)
+                    if UserDefaults(suiteName: "com.apple.dock")?.bool(forKey: "autohide") == true {
+                        Text("Your Dock hides itself, and previews don't work with that yet.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!dockPreview)
                 Toggle("Check for updates automatically", isOn: $autoUpdate)
                     .help("Once a day, asks GitHub whether there's a newer Stash. Installing always asks first.")
                 Button("Show Welcome Guide") { showWelcome() }
@@ -229,10 +245,11 @@ struct ShelfOrderSection: View {
 // Settings → the three ways the switcher can preview a window, each drawn as a tiny screen.
 struct PreviewStylePicker: View {
     @Binding var selection: String
+    var dock = false // Dock previews have no "No preview": that's the switch above
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            card("off", "No preview", "Just the switcher")
-            card("thumbnail", "Thumbnail", "A small picture of each window, above the switcher")
+            if !dock { card("off", "No preview", "Just the switcher") }
+            card("thumbnail", "Thumbnail", "A small picture of each window, above the \(dock ? "Dock icon" : "switcher")")
             card("full", "Full screen", "The window shown full size, right where it is")
         }
     }

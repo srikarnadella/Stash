@@ -138,6 +138,24 @@ func runSelfTest() {
     win.step(1); precondition(win.current == Stop(app: 3, window: 30))
     win.step(1); precondition(win.current == Stop(app: 1, window: nil)) // wraps
     win.begin(backward: true); precondition(win.current == Stop(app: 3, window: 30))
+    var many = WindowBook() // six Finder windows: the book keeps them all (the switcher trims to four)
+    let six = [CGRect(x: 0, y: 0, width: 1000, height: 800)]
+    precondition(many.update(snapshot: [1: (1...6).map { PreviewWindow(id: $0, title: "t", at: six[0], cg: six[0], onScreen: true) }], rawIDs: Set(1...6), livePIDs: [1], screens: six).windows[1]?.count == 6)
+    // Dock previews: the grid fills from the bottom row up, stays on screen for any Dock edge, and survives the trip from icon to card
+    precondition(dockRows(0) == [] && dockRows(1) == [1] && dockRows(2) == [2] && dockRows(3) == [1, 2] && dockRows(4) == [2, 2])
+    precondition(dockRows(5) == [2, 3] && dockRows(6) == [3, 3] && dockRows(7) == [3, 4] && dockRows(8) == [4, 4])
+    let vis = CGRect(x: 0, y: 0, width: 1440, height: 875), icon = CGRect(x: 4, y: 0, width: 128, height: 128)
+    let three = dockLayout(aspects: [1.6, 1.6, 1.6], item: icon, screen: vis, edge: .bottom)
+    precondition(three.count == 3 && three.allSatisfy { vis.contains($0) && $0.minY >= icon.maxY })
+    precondition(three[0].minY > three[1].maxY && three[1].maxX < three[2].minX) // the odd one on top, then left to right
+    let eight = dockLayout(aspects: Array(repeating: 3, count: 8), item: icon, screen: CGRect(x: 0, y: 0, width: 900, height: 500), edge: .bottom)
+    precondition(eight.allSatisfy { CGRect(x: 0, y: 0, width: 900, height: 500).contains($0) && $0.minY >= icon.maxY })
+    let side = CGRect(x: 0, y: 400, width: 64, height: 64), rside = CGRect(x: 1376, y: 400, width: 64, height: 64)
+    precondition(dockLayout(aspects: [1.6, 0.7], item: side, screen: vis, edge: .left).allSatisfy { $0.minX >= side.maxX && vis.contains($0) })
+    precondition(dockLayout(aspects: [1.6, 0.7], item: rside, screen: vis, edge: .right).allSatisfy { $0.maxX <= rside.minX && vis.contains($0) })
+    precondition(dockMove(over: 5, open: nil, inKeep: false) == .show(5) && dockMove(over: 5, open: 5, inKeep: false) == .stay)
+    precondition(dockMove(over: 6, open: 5, inKeep: true) == .show(6) && dockMove(over: nil, open: 5, inKeep: true) == .stay)
+    precondition(dockMove(over: nil, open: 5, inKeep: false) == .hide && dockMove(over: nil, open: nil, inKeep: false) == .stay)
     // Window book: each case is something macOS really did (see ~/Library/Logs/Stash/switcher.log), and none may lose a window or its picture.
     func W(_ id: Int, x: CGFloat = 0, on: Bool = true, title: String = "t", z: Int = 0, w: CGFloat = 400) -> PreviewWindow {
         PreviewWindow(id: id, title: title, at: CGRect(x: x, y: 0, width: w, height: 300), cg: CGRect(x: x, y: 0, width: w, height: 300), onScreen: on, z: z)

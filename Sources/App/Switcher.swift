@@ -4,6 +4,7 @@
 // Previews (Settings → Switcher previews): a picture of the selected window, other desktops included. They need Screen Recording;
 // without it the switcher still works, just without previews.
 // ponytail: no tiles grouped by desktop or desktop thumbnails (macOS has no public API to list desktops); at most 4 windows per app.
+// Dock window previews (DockPreview.swift) share the window list, the picture cache and the capture here.
 import AppKit
 import SwiftUI
 import Carbon.HIToolbox
@@ -77,6 +78,7 @@ func occludedWindows(_ ws: [PreviewWindow]) -> Set<Int> {
 // longer lists it at all (or its app quits); the filters in cgWindows only decide whether a window gets in. AltTab's model works the
 // same way: silence in one snapshot is not a verdict.
 struct WindowBook {
+    static let cap = 8 // per app, for Dock previews; the switcher shows the first 4
     struct Entry { var win: PreviewWindow; var pid: Int; var real: Bool }
     var entries: [Int: Entry] = [:]
     var realIDs: Set<Int> { Set(entries.filter { $0.value.real }.keys) }
@@ -107,7 +109,7 @@ struct WindowBook {
                 merged[e.pid, default: []].append(w)
             } else { entries[id] = nil; gone.insert(id) }
         }
-        for (pid, ws) in merged { merged[pid] = Array(ws.prefix(4)) }
+        for (pid, ws) in merged { merged[pid] = Array(ws.prefix(Self.cap)) }
         return (merged, gone)
     }
 }
@@ -137,6 +139,7 @@ final class SwitcherModel: ObservableObject {
     @Published var names = false                           // a name under every tile, not just the selected one
     @Published var tileFrame = CGRect.zero                 // the switcher panel
     @Published var screenFrame = CGRect.zero
+    @Published var up = false                              // Dock previews: the cards have risen
 
     var current: SwitcherStop? { stops.indices.contains(selected) ? stops[selected] : nil }
     // One icon per app (its first stop), however many windows it has; `index` is that stop's place in `stops`.
@@ -191,7 +194,7 @@ final class AppSwitcher {
             else if self.tap == nil { _ = self.install() }
             else if let t = self.tap, !CGEvent.tapIsEnabled(tap: t) { CGEvent.tapEnable(tap: t, enable: true) }
             // What you're looking at changes (a new message, say), so the picture the switcher will show later is retaken now and then.
-            if self.tap != nil, (UserDefaults.standard.string(forKey: "switcherPreview") ?? "thumbnail") != "off", CGPreflightScreenCaptureAccess() { self.ticks += 1; if self.ticks % 4 == 0 { self.warm(frontOnly: true) } }
+            if self.wantsPictures { self.ticks += 1; if self.ticks % 4 == 0 { self.warm(frontOnly: true) } }
         }
         if enabled { _ = install() }
         // The pictures live in memory, so after a launch every window on screen is photographed once, ready for when you leave them.
@@ -277,9 +280,20 @@ final class AppSwitcher {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in if self?.active == true { self?.show() } }
     }
 
-    // Every window of every app, listed by the window server (cheap, and the same call sees other desktops and minimized windows).
     private func loadWindows() {
-        let info = Self.windowInfo(), apps = list.apps, screens = NSScreen.screens.map(\.frame)
+        let apps = list.apps, found = windows(for: apps)
+        windowTable = [:]
+        list.wins = [:]
+        for a in apps {
+            let ws = Array((found[a] ?? []).prefix(4))
+            list.wins[a] = ws.map(\.id)
+            for w in ws { windowTable[w.id] = w }
+        }
+    }
+
+    // The windows of these apps, front first. Listed by the window server (cheap, and the same call sees other desktops and minimized windows).
+    func windows(for apps: [Int]) -> [Int: [PreviewWindow]] {
+        let info = Self.windowInfo(), screens = NSScreen.screens.map(\.frame)
         let table = Self.cgWindows(info: info)
         let live = Set(NSWorkspace.shared.runningApplications.map { Int($0.processIdentifier) })
         let (merged, gone) = book.update(snapshot: table, rawIDs: Set(info.compactMap { $0[kCGWindowNumber as String] as? Int }), livePIDs: live, screens: screens)
@@ -294,10 +308,7 @@ final class AppSwitcher {
             let r = Self.frontFirst(merged[apps[i]] ?? [], pid: apps[i], screens: screens, known: real)
             lock.lock(); ordered[i] = r; lock.unlock()
         }
-        windowTable = [:]
-        list.wins = [:]
-        for (i, a) in apps.enumerated() { list.wins[a] = ordered[i].map(\.id) }
-        for ws in merged.values { for w in ws { windowTable[w.id] = w } }
+        return Dictionary(zip(apps, ordered), uniquingKeysWith: { a, _ in a })
     }
 
     // The window server doesn't order windows on other desktops by recency, but the app itself does (its Accessibility window list runs
@@ -350,7 +361,7 @@ final class AppSwitcher {
             let title = w[kCGWindowName as String] as? String ?? ""
             let at = CGRect(x: f.minX, y: mainHeight - f.maxY, width: f.width, height: f.height)
             guard on || !title.isEmpty, screens.contains(where: { $0.intersects(at) }),
-                  seen.insert("\(pid)|\(f)|\(title)").inserted, (out[pid]?.count ?? 0) < 4 else { continue }
+                  seen.insert("\(pid)|\(f)|\(title)").inserted, (out[pid]?.count ?? 0) < WindowBook.cap else { continue }
             out[pid, default: []].append(PreviewWindow(id: id, title: title, at: at, cg: f, onScreen: on, z: z))
         }
         return out
@@ -399,6 +410,7 @@ final class AppSwitcher {
     }
 
     private func show() {
+        DockPreview.shared.close()
         if panel == nil {
             panel = Self.makePanel(level: NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1))
             panel?.contentView = NSHostingView(rootView: SwitcherView(model: model) { [weak self] i in
@@ -426,7 +438,7 @@ final class AppSwitcher {
         if style != .off { loadPreviews() }
     }
 
-    private static func makePanel(level: NSWindow.Level) -> NSPanel {
+    static func makePanel(level: NSWindow.Level) -> NSPanel {
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false
         p.backgroundColor = .clear
@@ -482,9 +494,29 @@ final class AppSwitcher {
 
     // Windows on other desktops can't be photographed, so every time you change app or desktop the windows on screen are photographed
     // after a moment (a debounce), and that picture is what the switcher shows once they're out of sight.
+    private var wantsPictures: Bool {
+        ((running && (UserDefaults.standard.string(forKey: "switcherPreview") ?? "thumbnail") != "off") || DockPreview.shared.enabled) && CGPreflightScreenCaptureAccess()
+    }
+
+    func saved(_ id: Int) -> CGImage? { cache[id] }
+
+    static func shareableWindows() async -> [Int: SCWindow] {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) else { return [:] }
+        return Dictionary(content.windows.map { (Int($0.windowID), $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    // A fresh picture if the window can be photographed now, else the saved one. Full-size ones aren't saved.
+    @MainActor func picture(of w: PreviewWindow, in sc: SCWindow?, full: Bool) async -> CGImage? {
+        if w.onScreen, let sc, let img = await Self.grab(sc, scale: full ? 2 : min(2, 700 / max(sc.frame.width, sc.frame.height))), !Self.covered(img) {
+            if !full { cache[w.id] = img }
+            return img
+        }
+        return cache[w.id]
+    }
+
     private var warmWork: DispatchWorkItem?
     func scheduleWarm(after delay: Double = 0.2) {
-        guard enabled, running, (UserDefaults.standard.string(forKey: "switcherPreview") ?? "thumbnail") != "off", CGPreflightScreenCaptureAccess() else { return }
+        guard wantsPictures else { return }
         warmWork?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.warm() }
         warmWork = w
@@ -778,16 +810,7 @@ struct SwitcherBackdrop: View {
             HStack(spacing: gap * k) {
                 ForEach(Array(ws.enumerated()), id: \.element.id) { i, w in
                     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    Group {
-                        if let img = model.images[w.id] {
-                            Image(decorative: img, scale: 1).resizable().background(Color(white: scheme == .dark ? 0.12 : 0.95))
-                        } else {
-                            VStack(spacing: 6) {
-                                Image(nsImage: cur.app.icon ?? NSImage()).resizable().scaledToFit().frame(width: 40 * k, height: 40 * k)
-                                Text("Switch to it once to preview").font(.system(size: 10)).foregroundStyle(.secondary)
-                            }.frame(maxWidth: .infinity, maxHeight: .infinity).glassPanel(12)
-                        }
-                    }
+                    WindowCard(image: model.images[w.id], icon: cur.app.icon, iconSize: 40 * k)
                     .frame(width: widths[i] * k, height: h)
                     .clipShape(shape)
                     .overlay(shape.strokeBorder(w.id == cur.window?.id ? Color.accentColor : .white.opacity(0.25), lineWidth: w.id == cur.window?.id ? 3 : 0.5))
@@ -795,6 +818,26 @@ struct SwitcherBackdrop: View {
                 }
             }
             .position(x: model.tileFrame.midX - sf.minX, y: sf.maxY - (model.tileFrame.maxY + 18) - h / 2)
+        }
+    }
+}
+
+// A window's picture, or its app's icon and why there's no picture.
+struct WindowCard: View {
+    let image: CGImage?
+    let icon: NSImage?
+    let iconSize: CGFloat
+    var note = "Switch to it once to preview"
+    @Environment(\.colorScheme) var scheme
+
+    var body: some View {
+        if let image {
+            Image(decorative: image, scale: 1).resizable().scaledToFill().background(Color(white: scheme == .dark ? 0.12 : 0.95))
+        } else {
+            VStack(spacing: 6) {
+                Image(nsImage: icon ?? NSImage()).resizable().scaledToFit().frame(width: iconSize, height: iconSize)
+                Text(note).font(.system(size: 10)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 6)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).glassPanel(12)
         }
     }
 }
