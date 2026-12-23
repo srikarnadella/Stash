@@ -315,6 +315,18 @@ func runSelfTest() {
     precondition(parenBalance("(3+4") == 1 && parenBalance("(1)") == 0 && parenBalance("2*(1+2))") == -1 && parenBalance(")(") == -1)
     precondition(allTools.contains { $0.id == "empty-trash" && $0.quick != nil }, "Empty Trash runs from the Shortcuts bar")
     precondition(emptyTrashScript == "tell application \"Finder\" to empty trash")
+    // Desktop right-click → New file: an empty file that never replaces one already there
+    let newDir = FileManager.default.temporaryDirectory.appendingPathComponent("stash-newfile-\(UUID().uuidString)")
+    try! FileManager.default.createDirectory(at: newDir, withIntermediateDirectories: true)
+    let first = try! newEmptyFile(in: newDir, ext: "md")
+    precondition(first.lastPathComponent == "Untitled.md" && (try! Data(contentsOf: first)).isEmpty)
+    try! Data("keep".utf8).write(to: first)
+    precondition(try! newEmptyFile(in: newDir, ext: "md").lastPathComponent == "Untitled 2.md")
+    precondition(try! newEmptyFile(in: newDir, ext: "md").lastPathComponent == "Untitled 3.md")
+    precondition(try! String(contentsOf: first, encoding: .utf8) == "keep")
+    precondition(try! newEmptyFile(in: newDir, ext: "txt").lastPathComponent == "Untitled.txt")
+    precondition((try? newEmptyFile(in: newDir.appendingPathComponent("missing"), ext: "md")) == nil) // fails, doesn't loop
+    try? FileManager.default.removeItem(at: newDir)
     print("selftest ok")
     exit(0)
 }

@@ -68,6 +68,8 @@ Shortcuts tiles are yours to arrange: right-click → **Customize Tile…** to m
 
 **Dock window previews** (off by default): Settings → Notch, ⌘Tab & Dock → "Show window previews on hover". Rest the pointer on a running app's Dock icon and its windows (up to 8) rise above it with their titles; click one to bring it forward. "Window pictures" picks Thumbnail, or Full screen, which also shows the window you're pointing at full size where it sits. It needs Accessibility and Screen Recording. A window that's minimized or on another desktop shows the last picture Stash took of it. It doesn't work with an auto-hidden Dock yet.
 
+**New file from the Desktop**: right-click an empty spot on the Desktop and choose **New Markdown File** or **New Text Note**. Turn it on once under **Settings → General**. It works on the Desktop only, and may not show if your Desktop is synced with iCloud.
+
 **Finder Quick Actions**: right-click a file in Finder and choose **Quick Actions** (or **Services**) to run a tool on it without opening Stash. Each action shows only for the files it works on, and saves its result next to the original:
 
 | Right-click on | Actions |
@@ -117,10 +119,12 @@ All checks work in temp folders and never touch your real history or settings.
 Sources/
   main.swift          entry point
   App/                app delegate, menus, settings, onboarding, Spotlight, Finder Quick Actions
+  Shared/             code the app and the Finder extension both use
   Clipboard/          clip model, SQLite store, clipboard watcher, pasting, hotkeys
   Shelf/              the shelf UI, Shortcuts mode, the music player and the live notch
   Tools/              tool kit (shared UI), main window, and the tools by category
   Checks/             --selftest and --toolcheck
+Extension/            the Finder extension: the Desktop's New file menu
 Design/icon.swift     draws the app icon (build.sh turns it into AppIcon.icns)
 docs/screenshots/     images for this README
 build/                build output (not checked in)

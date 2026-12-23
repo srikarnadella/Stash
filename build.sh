@@ -34,6 +34,48 @@ else
   swiftc -O -swift-version 5 -o "$APP/Contents/MacOS/Stash" $(find Sources -name '*.swift')
 fi
 cp $OUT/AppIcon.icns "$APP/Contents/Resources/"
+
+# The Finder extension (Extension/FinderSync.swift): the Desktop's right-click New items. It must be sandboxed to load.
+VERSION=3.5.0
+EXT="$APP/Contents/PlugIns/StashNewFile.appex"
+mkdir -p "$EXT/Contents/MacOS"
+ext_build() { swiftc -O -swift-version 5 -parse-as-library -application-extension -module-name StashNewFile "$@" \
+  Extension/FinderSync.swift Sources/Shared/NewFile.swift -Xlinker -e -Xlinker _NSExtensionMain; }
+if [ "$1" = "dmg" ]; then
+  for arch in arm64 x86_64; do ext_build -target $arch-apple-macos15 -o "$OUT/ext-$arch"; done
+  lipo -create "$OUT/ext-arm64" "$OUT/ext-x86_64" -output "$EXT/Contents/MacOS/StashNewFile"
+  rm "$OUT/ext-arm64" "$OUT/ext-x86_64"
+else
+  ext_build -o "$EXT/Contents/MacOS/StashNewFile"
+fi
+cat > "$EXT/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>local.clipshelf.newfile</string>
+  <key>CFBundleName</key><string>StashNewFile</string>
+  <key>CFBundleDisplayName</key><string>Stash Desktop Menu</string>
+  <key>CFBundleExecutable</key><string>StashNewFile</string>
+  <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>20</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSExtension</key><dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.FinderSync</string>
+    <key>NSExtensionPrincipalClass</key><string>StashFinderSync</string>
+    <key>NSExtensionAttributes</key><dict/>
+  </dict>
+</dict></plist>
+EOF
+cat > $OUT/Extension.entitlements <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>com.apple.security.app-sandbox</key><true/>
+  <key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key><array><string>/Desktop/</string></array>
+</dict></plist>
+XML
 # The bundle ID and signing certificate keep the app's original name (Clipshelf): macOS ties the Accessibility
 # permission, settings and login item to them, so changing them would mean granting everything again.
 # Finder Quick Actions (Sources/App/QuickActions.swift): menu title, the action's key, then the file types it shows up for.
@@ -71,8 +113,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleExecutable</key><string>Stash</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>3.4.0</string>
-  <key>CFBundleVersion</key><string>19</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>20</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
   <key>NSCameraUsageDescription</key><string>Stash uses the camera only for Screen + Camera recordings, and only while that tool is open or recording.</string>
@@ -105,11 +147,14 @@ if [ "$1" = "dmg" ] && [ -n "$DEVID" ]; then
   <key>com.apple.security.automation.apple-events</key><true/>
 </dict></plist>
 XML
+  codesign --force --options runtime --timestamp --entitlements $OUT/Extension.entitlements -s "$DEVID" "$EXT"
   codesign --force --options runtime --timestamp --entitlements $OUT/Stash.entitlements -s "$DEVID" "$APP"
 elif security find-identity -v -p codesigning | grep -q "Clipshelf Local Signing"; then
+  codesign --force --entitlements $OUT/Extension.entitlements -s "Clipshelf Local Signing" "$EXT"
   codesign --force -s "Clipshelf Local Signing" "$APP"
 else
   echo "note: no 'Clipshelf Local Signing' certificate; ad-hoc signing (Accessibility must be re-granted after each build)"
+  codesign --force --entitlements $OUT/Extension.entitlements -s - "$EXT"
   codesign --force -s - "$APP"
 fi
 "$APP/Contents/MacOS/Stash" --selftest

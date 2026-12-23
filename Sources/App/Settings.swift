@@ -1,6 +1,7 @@
 // Settings: defaults, shortcut labels, the menu-bar glyph, and the Settings window.
 import AppKit
 import SwiftUI
+import FinderSync
 import Combine
 import Carbon.HIToolbox
 import Vision
@@ -174,6 +175,9 @@ struct SettingsView: View {
                 .help("Search “compress pdf” or “stay awake” with ⌘Space. Only tools are listed — never your clipboard.")
             Toggle("Check for updates automatically", isOn: $autoUpdate)
                 .help("Once a day, asks GitHub whether there's a newer Stash. Installing always asks first.")
+            LabeledContent {
+                Button(FIFinderSyncController.isExtensionEnabled ? "Manage…" : "Turn On…") { FIFinderSyncController.showExtensionManagementInterface() }
+            } label: { Text("New file from the Desktop"); Text("Right-click the Desktop for a new Markdown file or text note.") }
             LabeledContent("Welcome Guide") { Button("Show") { showWelcome() } }
         }
     }
