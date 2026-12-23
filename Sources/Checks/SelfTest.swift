@@ -205,6 +205,21 @@ func runSelfTest() {
     // a picture: blank (not on screen), covered (Chromium app not painting: Claude read 56 of 64 see-through) and good
     precondition(Shot(seeThrough: 64) == .blank && Shot(seeThrough: 56) == .covered && Shot(seeThrough: 33) == .covered
                  && Shot(seeThrough: 32) == .good && Shot(seeThrough: 0) == .good)
+    // Claude keeps a see-through overlay titled like its real window: on screen, yet every picture of it is blank. Twice blank and
+    // never painted is not a window to switch to (it showed as a second Claude).
+    book = WindowBook()
+    let pair = [1: [W(50), W(51)]]
+    func shown() -> [Int] { book.update(snapshot: pair, rawIDs: [50, 51], livePIDs: [1], screens: scr).windows[1]?.map(\.id) ?? [] }
+    _ = shown(); book.saw(51, .blank)
+    precondition(shown() == [50, 51]) // one blank can be a window still opening
+    book.saw(51, .blank)
+    precondition(shown() == [50])
+    up = book.update(snapshot: [1: [W(50)]], rawIDs: [50, 51], livePIDs: [1], screens: scr)
+    precondition(up.gone.isEmpty && up.windows[1]?.map(\.id) == [50]) // nor back through "still listed"
+    book.saw(51, .good)
+    precondition(shown() == [50, 51]) // it painted after all
+    book.saw(51, .blank); book.saw(51, .blank)
+    precondition(shown() == [50, 51]) // a window that has painted once stays
     // only a window fully under another is skipped by the background capture
     precondition(occludedWindows([W(1, z: 0), W(2, z: 1, w: 100)]) == [2])
     precondition(occludedWindows([W(1, z: 0, w: 300), W(2, z: 1, w: 400)]).isEmpty)

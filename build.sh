@@ -36,7 +36,7 @@ fi
 cp $OUT/AppIcon.icns "$APP/Contents/Resources/"
 
 # The Finder extension (Extension/FinderSync.swift): the Desktop's right-click New items. It must be sandboxed to load.
-VERSION=3.5.0
+VERSION=3.5.1
 EXT="$APP/Contents/PlugIns/StashNewFile.appex"
 mkdir -p "$EXT/Contents/MacOS"
 ext_build() { swiftc -O -swift-version 5 -parse-as-library -application-extension -module-name StashNewFile "$@" \
@@ -58,7 +58,7 @@ cat > "$EXT/Contents/Info.plist" <<EOF
   <key>CFBundleExecutable</key><string>StashNewFile</string>
   <key>CFBundlePackageType</key><string>XPC!</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>20</string>
+  <key>CFBundleVersion</key><string>21</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
   <key>NSExtension</key><dict>
@@ -114,7 +114,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>20</string>
+  <key>CFBundleVersion</key><string>21</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
   <key>NSCameraUsageDescription</key><string>Stash uses the camera only for Screen + Camera recordings, and only while that tool is open or recording.</string>

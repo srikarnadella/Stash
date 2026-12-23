@@ -81,6 +81,14 @@ struct WindowBook {
     static let cap = 8 // per app, for Dock previews; the switcher shows the first 4
     struct Entry { var win: PreviewWindow; var pid: Int; var real: Bool }
     var entries: [Int: Entry] = [:]
+    // Some apps keep a see-through window titled like their real one (Claude's overlay): the window server calls it on screen and
+    // nothing ever tells it apart but its pictures, which are all blank. Twice blank and never painted: not a window to offer.
+    private var blanks: [Int: Int] = [:]
+    private var painted = Set<Int>()
+    var hidden: Set<Int> { Set(blanks.filter { $0.value >= 2 && !painted.contains($0.key) }.keys) }
+    mutating func saw(_ id: Int, _ shot: Shot) {
+        if shot == .blank { blanks[id, default: 0] += 1 } else if shot == .good { painted.insert(id) }
+    }
     var realIDs: Set<Int> { Set(entries.filter { $0.value.real }.keys) }
 
     // snapshot: windows that passed the filters, by app, front first. rawIDs: every window the server lists, unfiltered.
@@ -109,7 +117,9 @@ struct WindowBook {
                 merged[e.pid, default: []].append(w)
             } else { entries[id] = nil; gone.insert(id) }
         }
-        for (pid, ws) in merged { merged[pid] = Array(ws.prefix(Self.cap)) }
+        blanks = blanks.filter { rawIDs.contains($0.key) }; painted.formIntersection(rawIDs)
+        let hidden = hidden
+        for (pid, ws) in merged { merged[pid] = Array(ws.filter { !hidden.contains($0.id) }.prefix(Self.cap)) }
         return (merged, gone)
     }
 }
@@ -510,6 +520,7 @@ final class AppSwitcher {
     @MainActor func picture(of w: PreviewWindow, in sc: SCWindow?, full: Bool) async -> CGImage? {
         if w.onScreen, let sc, let img = await Self.grab(sc, scale: full ? 2 : min(2, 700 / max(sc.frame.width, sc.frame.height))), !Self.covered(img) {
             if !full { cache[w.id] = img }
+            book.saw(w.id, .good)
             return img
         }
         return cache[w.id]
@@ -532,18 +543,24 @@ final class AppSwitcher {
         let front = NSWorkspace.shared.frontmostApplication.map { Int($0.processIdentifier) }
         let regular = Set(liveApps().map { Int($0.processIdentifier) }), onScreen = Self.cgWindows(onScreenOnly: true)
         // Windows under another one aren't photographed (a covered Chromium app would only give an empty frame); apps like the Dock aren't either.
-        let real = Set(onScreen.filter { regular.contains($0.key) && (!frontOnly || $0.key == front) }.values.flatMap { $0.map(\.id) }).subtracting(occludedWindows(onScreen.values.flatMap { $0 }))
+        let real = Set(onScreen.filter { regular.contains($0.key) && (!frontOnly || $0.key == front) }.values.flatMap { $0.map(\.id) }).subtracting(occludedWindows(onScreen.values.flatMap { $0 }.filter { !book.hidden.contains($0.id) })) // a see-through one covers nothing
         guard !real.isEmpty else { return }
         warming = true
         Task { [weak self] in
-            var fresh: [Int: CGImage] = [:]
+            var fresh: [Int: CGImage] = [:], blank: [Int] = []
             if let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) {
                 for sw in content.windows.filter({ real.contains(Int($0.windowID)) }).prefix(24) {
-                    if let img = await Self.grab(sw, scale: min(2, 700 / max(sw.frame.width, sw.frame.height))), !Self.covered(img) { fresh[Int(sw.windowID)] = img }
+                    if let img = await Self.grab(sw, scale: min(2, 700 / max(sw.frame.width, sw.frame.height)), onBlank: { blank.append(Int(sw.windowID)) }), !Self.covered(img) { fresh[Int(sw.windowID)] = img }
                 }
             }
             slog("warm\(frontOnly ? "(front)" : ""): photographed \(fresh.count) of \(real.count) on-screen windows")
-            await MainActor.run { for (id, img) in fresh { self?.cache[id] = img }; self?.warming = false }
+            await MainActor.run { [weak self, fresh, blank] in
+                // A window that left the screen mid-capture (a desktop switch) is blank too, so only one still there counts.
+                let still = Set(Self.windowInfo(onScreenOnly: true).compactMap { $0[kCGWindowNumber as String] as? Int })
+                for id in blank where still.contains(id) { self?.book.saw(id, .blank) }
+                for (id, img) in fresh { self?.cache[id] = img; self?.book.saw(id, .good) }
+                self?.warming = false
+            }
         }
     }
 
@@ -599,12 +616,13 @@ final class AppSwitcher {
                     return
                 }
                 if !full { self?.cache[w.id] = img } // full-size ones are for this showing only
+                self?.book.saw(w.id, .good)
                 if self?.scWindows[w.id] != nil { model.images[w.id] = img }
             }
         }
     }
 
-    private static func grab(_ sw: SCWindow, scale k: CGFloat) async -> CGImage? {
+    private static func grab(_ sw: SCWindow, scale k: CGFloat, onBlank: () -> Void = {}) async -> CGImage? {
         let cfg = SCStreamConfiguration()
         cfg.width = max(Int(sw.frame.width * k), 1); cfg.height = max(Int(sw.frame.height * k), 1)
         cfg.showsCursor = false
@@ -614,7 +632,8 @@ final class AppSwitcher {
             let img = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: sw), configuration: cfg)
             let t = transparency(img)
             slog("grab \(who): ok, \(t)/64 see-through (\(Shot(seeThrough: t)))")
-            return Shot(seeThrough: t) == .blank ? nil : img
+            if Shot(seeThrough: t) == .blank { onBlank(); return nil }
+            return img
         } catch {
             slog("grab \(who): ERROR \(error.localizedDescription)")
             return nil
