@@ -130,6 +130,10 @@ func runSelfTest() {
     pin.begin(backward: true); precondition(pin.current?.app == 3)
     pin.activated(9); pin.begin(backward: false); precondition(pin.current?.app == 2 && pin.apps.first == 9)
     var one = SwitcherList(); one.sync([7]); one.begin(backward: false); precondition(one.current?.app == 7)
+    // Dock badges: unread counts and marks only. A Handoff tile carries the sending device's type as its label, under the browser's name.
+    precondition(["270", "•", "99+"].allSatisfy { isDockBadge($0, subrole: "AXApplicationDockItem") })
+    precondition(!isDockBadge("", subrole: "AXApplicationDockItem") && !isDockBadge("com.apple.iphone-17-pro", subrole: "AXApplicationDockItem"))
+    precondition(!isDockBadge("1", subrole: "AXHandoffDockItem"))
     // Every window is a stop: with the editor (2) having two windows, ⌘Tab from app 1 lands on the first, the next ⌘Tab on the second
     var win = SwitcherList(); win.sync([1, 2, 3]); win.wins = [2: [20, 21], 3: [30]]
     precondition(win.items == [Stop(app: 1, window: nil), Stop(app: 2, window: 20), Stop(app: 2, window: 21), Stop(app: 3, window: 30)])

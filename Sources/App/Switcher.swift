@@ -139,6 +139,10 @@ struct SwitcherStop: Identifiable {
     var id: String { "\(app.processIdentifier)-\(window?.id ?? 0)" }
 }
 
+// Whether a Dock item's status label is its red badge. The Handoff tile's label is the sending device's type (com.apple.iphone-…),
+// and it's titled after the browser, so it would land on that app's icon.
+func isDockBadge(_ label: String, subrole: String?) -> Bool { !label.isEmpty && !label.hasPrefix("com.apple.") && subrole != "AXHandoffDockItem" }
+
 final class SwitcherModel: ObservableObject {
     @Published var stops: [SwitcherStop] = []
     @Published var selected = 0
@@ -497,7 +501,7 @@ final class AppSwitcher {
             return AXUIElementCopyAttributeValue(e, a as CFString, &v) == .success ? v as? String : nil
         }
         var out: [String: String] = [:]
-        for list in kids(ax) { for item in kids(list) { if let t = text(item, kAXTitleAttribute), let b = text(item, "AXStatusLabel"), !b.isEmpty { out[t] = b } } }
+        for list in kids(ax) { for item in kids(list) { if let t = text(item, kAXTitleAttribute), let b = text(item, "AXStatusLabel"), isDockBadge(b, subrole: text(item, kAXSubroleAttribute)) { out[t] = b } } }
         return out
     }
 
@@ -790,7 +794,7 @@ struct SwitcherView: View {
                         Image(nsImage: a.icon ?? NSImage()).resizable().scaledToFit().frame(width: icon * 1.24, height: icon * 1.24)
                             .opacity(a.isHidden ? 0.45 : 1)
                         if let badge = model.badges[a.localizedName ?? ""] {
-                            Text(badge).font(.system(size: tile * 0.19, weight: .medium)).foregroundStyle(.white)
+                            Text(badge).font(.system(size: tile * 0.19, weight: .medium)).foregroundStyle(.white).lineLimit(1)
                                 .padding(.horizontal, tile * 0.08).frame(minWidth: tile * 0.37, minHeight: tile * 0.37)
                                 .background(Capsule().fill(Color(red: 0.89, green: 0.29, blue: 0.24)))
                                 .offset(x: icon / 2 - tile * 0.15, y: -icon / 2 + tile * 0.087)
